@@ -33,6 +33,12 @@ def validate_origin(value: str) -> str:
     is_loopback = parts.scheme == "http" and (parts.hostname or "") in _LOOPBACK_HOSTS
     if parts.scheme != "https" and not is_loopback:
         raise ValueError("must be https (http is only accepted for localhost)")
+    if not parts.hostname:
+        raise ValueError("must include a host")
+    try:
+        _ = parts.port
+    except ValueError as err:
+        raise ValueError("must contain a valid port") from err
     if parts.path not in ("", "/") or parts.query or parts.fragment:
         raise ValueError("must be an origin: no path, query or fragment")
     if parts.username or parts.password:

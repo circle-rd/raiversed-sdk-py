@@ -75,6 +75,35 @@ def test_imported_modules_are_recreated_inside_the_sandbox() -> None:
     assert run_like_node(code, ([1.0, 2.0],)) == 3.0
 
 
+def test_nested_helpers_reuse_the_module_imports_of_the_function() -> None:
+    def total(values: list[float]) -> float:
+        def add(left: float, right: float) -> float:
+            return float(np.sum([left, right]))
+
+        result = 0.0
+        for value in values:
+            result = add(result, value)
+        return result
+
+    code = package_function(total)
+
+    assert "import numpy as np" in code
+    assert run_like_node(code, ([1.0, 2.0, 3.0],)) == 6.0
+
+
+def test_nested_helpers_cannot_read_module_constants() -> None:
+    def uses_constant() -> int:
+        def helper() -> int:
+            return LIMIT
+
+        return helper()
+
+    refusal = _refusal(uses_constant)
+
+    assert refusal.code == "RUN_002"
+    assert "LIMIT" in refusal.message
+
+
 def test_builtins_and_recursion_are_allowed() -> None:
     code = package_function(factorial)
 

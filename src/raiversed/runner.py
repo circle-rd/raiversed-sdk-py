@@ -74,6 +74,13 @@ _LOOP: Final = _BackgroundLoop()
 _CLIENT: Final = _DefaultClient()
 
 
+def _checked_integer(name: str, value: object, maximum: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
+        suffix = " seconds" if name == "timeout" else ""
+        raise ERR.RUN_013(f"{name} must be between 1 and {maximum}{suffix}")
+    return value
+
+
 def run(
     locator: str, *, gpus: int = 1, timeout: int = 3600
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
@@ -83,10 +90,8 @@ def run(
     the safe codec; its standard output and error stream to the caller while it runs.
     """
     slug = parse_locator(locator)
-    if not 1 <= gpus <= MAX_GPUS:
-        raise ERR.RUN_013(f"gpus must be between 1 and {MAX_GPUS}")
-    if not 1 <= timeout <= MAX_TIMEOUT_SECONDS:
-        raise ERR.RUN_013(f"timeout must be between 1 and {MAX_TIMEOUT_SECONDS} seconds")
+    gpus = _checked_integer("gpus", gpus, MAX_GPUS)
+    timeout = _checked_integer("timeout", timeout, MAX_TIMEOUT_SECONDS)
 
     def decorate(func: Callable[P, R]) -> Callable[P, R]:
         if not isinstance(func, types.FunctionType) or inspect.iscoroutinefunction(func):

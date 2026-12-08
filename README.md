@@ -5,10 +5,13 @@ Run a Python function on a GPU that your team shares on [raiversed](https://raiv
 ```python
 from raiversed import run
 
+
 @run("gpu://team-a")
 def gpu_name() -> str:
     import torch
+
     return torch.cuda.get_device_name(0)
+
 
 print(gpu_name())
 ```
@@ -81,13 +84,20 @@ Arguments and results go through a safe codec, and pickle is never used:
 | `bytes`, `bytearray`                   | `{"__bytes__": base64url}`                |
 | `numpy.ndarray` (`raiversed[numpy]`)   | `.npy` with `allow_pickle=False`          |
 
+The `__bytes__`, `__ndarray__` and `__escaped__` keys are reserved: a dictionary
+that uses one of them is escaped on the wire and comes back unchanged. A tagged
+value with unexpected fields is refused with `RUN_005`.
+
 The job is capped at 16 MiB of code and arguments. A result that cannot be decoded is
 refused with `RUN_005`.
 
 ## Errors
 
-Every failure raised by the SDK is a `raiversed.RaiversedError` with a stable `code`.
-Messages are generic; the details are in the exception's attributes.
+Every failure raised by the SDK itself is a `raiversed.RaiversedError` with a stable
+`code`; messages are generic and the details are in the exception's attributes.
+Sign-in failures from the identity-provider client propagate unchanged as
+`auth_ai.AuthAiError` with its own stable `OIDC_*` code, such as `OIDC_005` when the
+approval is denied or expires.
 
 | Code      | Meaning                                                                    |
 | --------- | -------------------------------------------------------------------------- |

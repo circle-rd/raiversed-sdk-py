@@ -32,11 +32,15 @@ def build_auth_client(
     return AuthClient(config, http_client=http)
 
 
+def _printable(text: str) -> str:
+    return "".join(char for char in text if char.isprintable())
+
+
 def announce_on_stderr(authorization: DeviceAuthorization) -> None:
-    target = authorization.verification_uri_complete or authorization.verification_uri
+    target = _printable(authorization.verification_uri_complete or authorization.verification_uri)
+    user_code = _printable(authorization.user_code)
     sys.stderr.write(
-        f"Approve this machine on raiversed at {target} "
-        f"and enter the code {authorization.user_code}\n"
+        f"Approve this machine on raiversed at {target} and enter the code {user_code}\n"
     )
     sys.stderr.flush()
 

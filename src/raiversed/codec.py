@@ -13,6 +13,11 @@ if TYPE_CHECKING:
     from types import ModuleType
 
 _MAX_DEPTH: Final = 64
+_TAG_BYTES: Final = "__bytes__"
+_TAG_NDARRAY: Final = "__ndarray__"
+_TAG_ESCAPED: Final = "__escaped__"
+_NDARRAY_FIELDS: Final = frozenset({_TAG_NDARRAY, "dtype", "shape"})
+_RESERVED_KEYS: Final = frozenset({_TAG_BYTES, _TAG_NDARRAY, _TAG_ESCAPED})
 
 
 def _numpy() -> ModuleType | None:
@@ -48,17 +53,23 @@ def _encode(value: object, depth: int) -> object:
             raise ERR.RUN_003("non-finite numbers cannot be sent")
         return value
     if isinstance(value, bytes | bytearray):
-        return {"__bytes__": _b64encode(bytes(value))}
+        return {_TAG_BYTES: _b64encode(bytes(value))}
     if isinstance(value, list | tuple):
         return [_encode(item, depth + 1) for item in value]
     if isinstance(value, dict):
-        if not all(isinstance(key, str) for key in value):
-            raise ERR.RUN_003("dictionary keys must be strings")
-        return {key: _encode(item, depth + 1) for key, item in value.items()}
+        return _encode_dict(value, depth)
     numpy = _numpy()
     if numpy is not None and isinstance(value, numpy.ndarray):
         return _encode_array(numpy, value)
     raise ERR.RUN_003(f"unsupported type: {type(value).__name__}")
+
+
+def _encode_dict(value: dict[object, object], depth: int) -> dict[str, object]:
+    if not all(isinstance(key, str) for key in value):
+        raise ERR.RUN_003("dictionary keys must be strings")
+    if _RESERVED_KEYS.intersection(value):
+        return {_TAG_ESCAPED: [[key, _encode(item, depth + 1)] for key, item in value.items()]}
+    return {str(key): _encode(item, depth + 1) for key, item in value.items()}
 
 
 def _encode_array(numpy: ModuleType, array: object) -> dict[str, object]:
@@ -70,7 +81,7 @@ def _encode_array(numpy: ModuleType, array: object) -> dict[str, object]:
             "only arrays of plain numeric or string types can be sent", cause=err
         ) from None
     return {
-        "__ndarray__": _b64encode(buffer.getvalue()),
+        _TAG_NDARRAY: _b64encode(buffer.getvalue()),
         "dtype": str(numpy.asarray(array).dtype),
         "shape": list(numpy.asarray(array).shape),
     }
@@ -79,17 +90,43 @@ def _encode_array(numpy: ModuleType, array: object) -> dict[str, object]:
 def _decode(payload: object, depth: int) -> object:
     if depth > _MAX_DEPTH:
         raise ERR.RUN_005()
-    if payload is None or isinstance(payload, bool | int | float | str):
+    if payload is None or isinstance(payload, bool | int | str):
+        return payload
+    if isinstance(payload, float):
+        if not math.isfinite(payload):
+            raise ERR.RUN_005()
         return payload
     if isinstance(payload, list):
         return [_decode(item, depth + 1) for item in payload]
     if isinstance(payload, dict):
-        if "__bytes__" in payload:
-            return _b64decode(_text(payload["__bytes__"]))
-        if "__ndarray__" in payload:
-            return _load_array(_b64decode(_text(payload["__ndarray__"])))
-        return {str(key): _decode(item, depth + 1) for key, item in payload.items()}
+        return _decode_dict(payload, depth)
     raise ERR.RUN_005()
+
+
+def _decode_dict(payload: dict[object, object], depth: int) -> object:
+    if _TAG_ESCAPED in payload:
+        return _decode_escaped(payload, depth)
+    if _TAG_BYTES in payload:
+        if set(payload) != {_TAG_BYTES}:
+            raise ERR.RUN_005()
+        return _b64decode(_text(payload[_TAG_BYTES]))
+    if _TAG_NDARRAY in payload:
+        if not set(payload) <= _NDARRAY_FIELDS:
+            raise ERR.RUN_005()
+        return _load_array(_b64decode(_text(payload[_TAG_NDARRAY])))
+    return {str(key): _decode(item, depth + 1) for key, item in payload.items()}
+
+
+def _decode_escaped(payload: dict[object, object], depth: int) -> dict[str, object]:
+    pairs = payload[_TAG_ESCAPED]
+    if set(payload) != {_TAG_ESCAPED} or not isinstance(pairs, list):
+        raise ERR.RUN_005()
+    decoded: dict[str, object] = {}
+    for pair in pairs:
+        if not isinstance(pair, list) or len(pair) != 2 or not isinstance(pair[0], str):
+            raise ERR.RUN_005()
+        decoded[pair[0]] = _decode(pair[1], depth + 1)
+    return decoded
 
 
 def _text(value: object) -> str:
@@ -103,9 +140,12 @@ def _load_array(data: bytes) -> object:
     if numpy is None:
         raise ERR.RUN_003("reading arrays needs numpy: install raiversed[numpy]")
     try:
-        return numpy.load(io.BytesIO(data), allow_pickle=False)
+        loaded = numpy.load(io.BytesIO(data), allow_pickle=False)
     except (OSError, ValueError) as err:
         raise ERR.RUN_005(cause=err) from None
+    if not isinstance(loaded, numpy.ndarray):
+        raise ERR.RUN_005()
+    return loaded
 
 
 def encode_call(args: tuple[object, ...], kwargs: dict[str, object]) -> str:

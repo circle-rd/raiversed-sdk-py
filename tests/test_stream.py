@@ -62,7 +62,7 @@ async def test_an_unterminated_stream_is_cut_before_it_is_fully_buffered() -> No
             pass
 
     assert caught.value.code == "RUN_005"
-    assert consumed < 2048
+    assert consumed <= MAX_FRAME_BYTES // 1024 + 1
 
 
 async def test_a_line_longer_than_the_frame_limit_is_refused() -> None:

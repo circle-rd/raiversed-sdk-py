@@ -115,27 +115,30 @@ class RaiversedClient:
         timeout_secs: int,
     ) -> object:
         encoded_args = encode_call(args, kwargs)
-        if len(code) + len(encoded_args) > MAX_JOB_BYTES:
+        if len(code.encode("utf-8")) + len(encoded_args) > MAX_JOB_BYTES:
             raise ERR.RUN_004()
         session = await self._get_session()
         token = await self._access_token(session)
         body = {"code": code, "args": encoded_args, "gpus": gpus, "timeoutSecs": timeout_secs}
-        async with self._http.stream(
-            "POST",
-            f"{session.relay_url}/gpu/v1/pools/{pool}/jobs",
-            json=body,
-            headers={
-                "authorization": f"Bearer {token}",
-                "accept": "application/x-ndjson",
-            },
-            timeout=httpx2.Timeout(
-                DEFAULT_TIMEOUT_SECONDS, read=timeout_secs + QUEUE_MARGIN_SECONDS
-            ),
-            follow_redirects=False,
-        ) as response:
-            if response.status_code != _OK:
-                raise self._refusal(response.status_code, session)
-            return await self._collect(pool, response)
+        try:
+            async with self._http.stream(
+                "POST",
+                f"{session.relay_url}/gpu/v1/pools/{pool}/jobs",
+                json=body,
+                headers={
+                    "authorization": f"Bearer {token}",
+                    "accept": "application/x-ndjson",
+                },
+                timeout=httpx2.Timeout(
+                    DEFAULT_TIMEOUT_SECONDS, read=timeout_secs + QUEUE_MARGIN_SECONDS
+                ),
+                follow_redirects=False,
+            ) as response:
+                if response.status_code != _OK:
+                    raise self._refusal(response.status_code, session)
+                return await self._collect(pool, response)
+        except httpx2.HTTPError as err:
+            raise ERR.RUN_001(cause=err) from None
 
     async def _get_session(self) -> _Session:
         async with self._session_lock:

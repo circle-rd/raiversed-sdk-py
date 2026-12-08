@@ -23,7 +23,7 @@ class Discovery(BaseModel):
     model_config = ConfigDict(frozen=True, extra="ignore", populate_by_name=True)
 
     issuer: _Origin
-    relay_url: _OptionalOrigin = Field(alias="relayUrl")
+    relay_url: _OptionalOrigin = Field(default=None, alias="relayUrl")
     sdk_client_id: str = Field(alias="sdkClientId", min_length=1, max_length=128)
 
 

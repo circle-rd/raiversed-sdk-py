@@ -53,8 +53,8 @@ def make_client(settings: Settings, http: httpx2.AsyncClient, recorder: Recorder
             settings=settings,
             http=http,
             announce=recorder.announce,
-            stdout=recorder.stdout.append,
-            stderr=recorder.stderr.append,
+            stdout=recorder.write_stdout,
+            stderr=recorder.write_stderr,
         )
 
     return build

@@ -37,17 +37,14 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
           IS_PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
+          pip install --quiet packaging
           version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
           if [ "$TAG" != "v${version}" ]; then
             echo "::error::The release tag is '${TAG}' but pyproject.toml says '${version}'. Set the version on main, then create the release again."
             exit 1
           fi
-          # PEP 440 pre-releases (a, b, rc) and developmental releases (.dev).
-          if echo "$version" | grep -Eq '([0-9](a|b|rc)[0-9]+|\.dev[0-9]+)'; then
-            prerelease=true
-          else
-            prerelease=false
-          fi
+          # PEP 440 owns the pre-release grammar (a, b, rc, .dev, ...).
+          prerelease=$(python -c "import sys; from packaging.version import Version; print('true' if Version(sys.argv[1]).is_prerelease else 'false')" "$version")
           if [ "$IS_PRERELEASE" != "$prerelease" ]; then
             echo "::error::Version ${version} must be published as a pre-release=${prerelease} release."
             exit 1
@@ -88,4 +85,4 @@ jobs:
           name: dist
           path: dist/
 
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # release/v1

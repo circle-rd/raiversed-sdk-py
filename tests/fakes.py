@@ -42,6 +42,7 @@ class FakeWorld:
     refresh_failures_left: int = 0
     refresh_status: int = 200
     relay_status: int = 200
+    relay_transport_error: Exception | None = None
     relay_bodies: list[bytes] = field(default_factory=list)
     relay_chunks: list[bytes] | None = None
     device_requests: int = 0
@@ -71,13 +72,17 @@ class FakeWorld:
     def _discovery_answer(self) -> httpx2.Response:
         if self.discovery_status != 200:
             return httpx2.Response(self.discovery_status)
-        body = self.discovery or {
-            "issuer": ISSUER,
-            "relayUrl": RELAY,
-            "sdkClientId": CLIENT_ID,
-            "install": [],
-            "snippet": "",
-        }
+        body = (
+            self.discovery
+            if self.discovery is not None
+            else {
+                "issuer": ISSUER,
+                "relayUrl": RELAY,
+                "sdkClientId": CLIENT_ID,
+                "install": [],
+                "snippet": "",
+            }
+        )
         return httpx2.Response(200, json=body)
 
     def _device_code(self) -> httpx2.Response:
@@ -97,10 +102,12 @@ class FakeWorld:
     def _token(self, request: httpx2.Request) -> httpx2.Response:
         form = {key: values[0] for key, values in parse_qs(request.content.decode()).items()}
         self.token_requests.append(form)
-        if form["grant_type"] == "urn:ietf:params:oauth:grant-type:device_code":
+        if form["grant_type"] == DEVICE_GRANT:
             if self.poll_script:
                 return httpx2.Response(400, json={"error": self.poll_script.pop(0)})
             return self._issue()
+        if form["grant_type"] != "refresh_token":
+            return httpx2.Response(400, json={"error": "unsupported_grant_type"})
         if self.refresh_status != 200:
             return httpx2.Response(self.refresh_status, json={"error": "server_error"})
         if self.refresh_failures_left:
@@ -123,6 +130,8 @@ class FakeWorld:
 
     def _relay(self, request: httpx2.Request) -> httpx2.Response:
         self.relay_requests.append(request)
+        if self.relay_transport_error is not None:
+            raise self.relay_transport_error
         if self.relay_status != 200:
             return httpx2.Response(self.relay_status, json={"error": {"code": "x"}})
         if self.relay_chunks is not None:
@@ -159,7 +168,16 @@ def http_client(world: FakeWorld) -> httpx2.AsyncClient:
 class Recorder:
     stdout: list[str] = field(default_factory=list)
     stderr: list[str] = field(default_factory=list)
+    stream: list[tuple[str, str]] = field(default_factory=list)
     announced: list[DeviceAuthorization] = field(default_factory=list)
+
+    def write_stdout(self, text: str) -> None:
+        self.stdout.append(text)
+        self.stream.append(("stdout", text))
+
+    def write_stderr(self, text: str) -> None:
+        self.stderr.append(text)
+        self.stream.append(("stderr", text))
 
     def announce(self, authorization: DeviceAuthorization) -> None:
         self.announced.append(authorization)

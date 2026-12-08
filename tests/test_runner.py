@@ -65,6 +65,22 @@ def test_out_of_range_parameters_are_refused_at_decoration(gpus: int, timeout: i
     assert caught.value.code == "RUN_013"
 
 
+@pytest.mark.parametrize(
+    ("gpus", "timeout"),
+    [
+        (cast("int", 1.5), 60),
+        (cast("int", True), 60),
+        (1, cast("int", 1.5)),
+        (1, cast("int", True)),
+    ],
+)
+def test_non_integer_parameters_are_refused_at_decoration(gpus: int, timeout: int) -> None:
+    with pytest.raises(RaiversedError) as caught:
+        run("gpu://team-a", gpus=gpus, timeout=timeout)
+
+    assert caught.value.code == "RUN_013"
+
+
 def test_async_functions_are_refused_at_decoration() -> None:
     async def later() -> int:
         return 1

@@ -90,12 +90,21 @@ def _global_references(source: str, name: str) -> set[str]:
     table = symtable.symtable(source, "<raiversed>", "exec")
     for child in table.get_children():
         if child.get_name() == name and child.get_type() == "function":
-            return {
-                symbol.get_name()
-                for symbol in child.get_symbols()
-                if symbol.is_global() and symbol.is_referenced()
-            } - {name}
+            return _table_globals(child) - {name}
     raise ERR.RUN_002("the function could not be analysed")
+
+
+def _table_globals(table: symtable.SymbolTable) -> set[str]:
+    # Helpers, lambdas and comprehensions get their own symbol table: their
+    # module references must travel with the function too.
+    references = {
+        symbol.get_name()
+        for symbol in table.get_symbols()
+        if symbol.is_global() and symbol.is_referenced()
+    }
+    for child in table.get_children():
+        references |= _table_globals(child)
+    return references
 
 
 def _module_imports(func: types.FunctionType, references: set[str]) -> list[str]:

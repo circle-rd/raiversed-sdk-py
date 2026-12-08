@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 from pathlib import Path
 
@@ -34,6 +35,9 @@ def test_accepted_origins_are_normalised(value: str, origin: str) -> None:
         "https://user:secret@raiversed.com",
         "ftp://raiversed.com",
         "raiversed.com",
+        "https://",
+        "https://:443",
+        "https://raiversed.com:bad",
         "",
     ],
 )
@@ -88,6 +92,37 @@ async def test_grant_round_trip_is_owner_only_and_atomic(tmp_path: Path) -> None
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
     assert not list(path.parent.glob(".grants-*"))
+
+
+async def test_a_failed_replace_keeps_the_previous_grant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "raiversed" / "grants.json"
+    store = FileGrantStore(path)
+    await store.set("issuer#client", "refresh-1")
+
+    def fail_replace(source: object, target: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("raiversed.grant_store.os.replace", fail_replace)
+
+    with pytest.raises(RaiversedError) as caught:
+        await store.set("issuer#client", "refresh-2")
+
+    assert caught.value.code == "RUN_011"
+    assert await store.get("issuer#client") == "refresh-1"
+    assert not list(path.parent.glob(".grants-*"))
+
+
+async def test_a_non_regular_sign_in_path_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "grants.json"
+    os.mkfifo(path)
+    path.chmod(0o600)
+
+    with pytest.raises(RaiversedError) as caught:
+        await FileGrantStore(path).get("any")
+
+    assert caught.value.code == "RUN_011"
 
 
 async def test_missing_grant_and_missing_file_read_as_absent(tmp_path: Path) -> None:

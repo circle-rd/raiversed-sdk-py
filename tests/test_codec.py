@@ -141,6 +141,65 @@ def test_unknown_value_shapes_are_refused() -> None:
     assert caught.value.code == "RUN_005"
 
 
+def test_dictionaries_with_marker_keys_are_escaped_and_round_trip() -> None:
+    value = {"__bytes__": "AAE", "kind": "x"}
+    argument = _unb64(encode_call((value,), {}))[0][0]
+
+    assert "__escaped__" in argument
+    data = base64.urlsafe_b64encode(json.dumps(argument).encode()).decode().rstrip("=")
+
+    assert decode_result(data) == value
+
+
+def test_tag_objects_with_extra_fields_are_refused() -> None:
+    data = (
+        base64.urlsafe_b64encode(json.dumps({"__bytes__": "AAE", "kind": "x"}).encode())
+        .decode()
+        .rstrip("=")
+    )
+
+    with pytest.raises(RaiversedError) as caught:
+        decode_result(data)
+
+    assert caught.value.code == "RUN_005"
+
+
+def test_malformed_escaped_dictionaries_are_refused() -> None:
+    data = (
+        base64.urlsafe_b64encode(json.dumps({"__escaped__": "nope"}).encode()).decode().rstrip("=")
+    )
+
+    with pytest.raises(RaiversedError) as caught:
+        decode_result(data)
+
+    assert caught.value.code == "RUN_005"
+
+
+def test_overflowed_json_floats_are_refused() -> None:
+    data = base64.urlsafe_b64encode(b"1e9999").decode().rstrip("=")
+
+    with pytest.raises(RaiversedError) as caught:
+        decode_result(data)
+
+    assert caught.value.code == "RUN_005"
+
+
+def test_npz_archives_are_refused_instead_of_returned() -> None:
+    buffer = io.BytesIO()
+    np.savez(buffer, a=np.array([1]))
+    payload = {
+        "__ndarray__": base64.urlsafe_b64encode(buffer.getvalue()).decode().rstrip("="),
+        "dtype": "int64",
+        "shape": [1],
+    }
+    data = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+
+    with pytest.raises(RaiversedError) as caught:
+        decode_result(data)
+
+    assert caught.value.code == "RUN_005"
+
+
 def _npy_bytes(array: np.ndarray[Any, Any], *, allow_pickle: bool = False) -> bytes:
     buffer = io.BytesIO()
     np.save(buffer, array, allow_pickle=allow_pickle)

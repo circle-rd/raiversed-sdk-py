@@ -5,6 +5,7 @@ import json
 import stat
 from typing import TYPE_CHECKING, Any
 
+import httpx2
 import pytest
 from auth_ai import AuthAiError, DeviceAuthorization
 
@@ -114,8 +115,11 @@ async def test_stdout_and_stderr_stream_in_order_with_terminal_sequences_removed
 
     assert await call(make_client()) is None
 
-    assert recorder.stdout == ["[31mred[0m\n", "done\n"]
-    assert recorder.stderr == ["warn\tx\r"]
+    assert recorder.stream == [
+        ("stdout", "[31mred[0m\n"),
+        ("stderr", "warn\tx\r"),
+        ("stdout", "done\n"),
+    ]
 
 
 async def test_remote_exception_raises_with_a_sanitised_traceback(
@@ -278,6 +282,28 @@ async def test_discovery_without_relay_is_unavailable(
     assert caught.value.code == "RUN_001"
 
 
+async def test_discovery_without_the_relay_field_is_unavailable(
+    world: FakeWorld, make_client: ClientFactory
+) -> None:
+    world.discovery = {"issuer": ISSUER, "sdkClientId": "raiversed-sdk"}
+
+    with pytest.raises(RaiversedError) as caught:
+        await call(make_client(), 1)
+
+    assert caught.value.code == "RUN_001"
+
+
+async def test_empty_discovery_is_an_invalid_response(
+    world: FakeWorld, make_client: ClientFactory
+) -> None:
+    world.discovery = {}
+
+    with pytest.raises(RaiversedError) as caught:
+        await call(make_client(), 1)
+
+    assert caught.value.code == "RUN_005"
+
+
 async def test_discovery_server_error_is_unavailable(
     world: FakeWorld, make_client: ClientFactory
 ) -> None:
@@ -315,6 +341,29 @@ async def test_oversized_job_is_refused_before_any_request(
     assert caught.value.code == "RUN_004"
     assert world.relay_requests == []
     assert world.device_requests == 0
+
+
+async def test_the_job_size_limit_counts_utf8_bytes(
+    world: FakeWorld, make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("raiversed.client.MAX_JOB_BYTES", 8)
+
+    with pytest.raises(RaiversedError) as caught:
+        await make_client().execute(POOL, "ééééé", (), {}, gpus=1, timeout_secs=60)
+
+    assert caught.value.code == "RUN_004"
+    assert world.relay_requests == []
+
+
+async def test_relay_transport_failure_is_a_service_error(
+    world: FakeWorld, make_client: ClientFactory
+) -> None:
+    world.relay_transport_error = httpx2.ConnectError("connection refused")
+
+    with pytest.raises(RaiversedError) as caught:
+        await call(make_client(), 1)
+
+    assert caught.value.code == "RUN_001"
 
 
 async def test_unserialisable_argument_is_refused(
@@ -356,6 +405,24 @@ def test_device_prompt_names_the_page_and_the_code_only(capsys: pytest.CaptureFi
     assert f"{ISSUER}/device" in err
     assert USER_CODE in err
     assert DEVICE_CODE not in err
+
+
+def test_device_prompt_strips_control_characters(capsys: pytest.CaptureFixture[str]) -> None:
+    authorization = DeviceAuthorization(
+        user_code=f"{USER_CODE}\x1b[2J",
+        verification_uri=f"{ISSUER}/device\x1b]0;title\x07",
+        verification_uri_complete=None,
+        expires_in=600,
+        expires_at=0,
+        interval=5,
+    )
+
+    announce_on_stderr(authorization)
+
+    err = capsys.readouterr().err
+    assert "\x1b" not in err
+    assert "\x07" not in err
+    assert USER_CODE in err
 
 
 async def test_closing_the_client_closes_its_own_http_client(settings: Settings) -> None:
