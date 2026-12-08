@@ -37,7 +37,7 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
           IS_PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
-          pip install --quiet packaging
+          python -m pip install --quiet --require-hashes -r .github/requirements/release.txt
           version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
           if [ "$TAG" != "v${version}" ]; then
             echo "::error::The release tag is '${TAG}' but pyproject.toml says '${version}'. Set the version on main, then create the release again."

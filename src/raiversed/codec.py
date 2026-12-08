@@ -5,6 +5,7 @@ import importlib
 import io
 import json
 import math
+import zipfile
 from typing import TYPE_CHECKING, Final
 
 from .errors import ERR
@@ -141,7 +142,7 @@ def _load_array(data: bytes) -> object:
         raise ERR.RUN_003("reading arrays needs numpy: install raiversed[numpy]")
     try:
         loaded = numpy.load(io.BytesIO(data), allow_pickle=False)
-    except (OSError, ValueError) as err:
+    except (EOFError, OSError, ValueError, zipfile.BadZipFile) as err:
         raise ERR.RUN_005(cause=err) from None
     if not isinstance(loaded, numpy.ndarray):
         raise ERR.RUN_005()

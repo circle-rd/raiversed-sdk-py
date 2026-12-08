@@ -200,6 +200,17 @@ def test_npz_archives_are_refused_instead_of_returned() -> None:
     assert caught.value.code == "RUN_005"
 
 
+@pytest.mark.parametrize("raw", [b"", b"PK\x03\x04"])
+def test_truncated_array_payloads_are_refused(raw: bytes) -> None:
+    payload = {"__ndarray__": base64.urlsafe_b64encode(raw).decode().rstrip("=")}
+    data = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+
+    with pytest.raises(RaiversedError) as caught:
+        decode_result(data)
+
+    assert caught.value.code == "RUN_005"
+
+
 def _npy_bytes(array: np.ndarray[Any, Any], *, allow_pickle: bool = False) -> bytes:
     buffer = io.BytesIO()
     np.save(buffer, array, allow_pickle=allow_pickle)
