@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Final, ParamSpec, TypeVar, cast
 from .client import RaiversedClient
 from .errors import ERR
 from .packaging import package_function
+from .python_versions import current_python, validate_python
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
@@ -82,16 +83,20 @@ def _checked_integer(name: str, value: object, maximum: int) -> int:
 
 
 def run(
-    locator: str, *, gpus: int = 1, timeout: int = 3600
+    locator: str, *, gpus: int = 1, timeout: int = 3600, python: str | None = None
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
     """Runs the decorated function on the GPUs of a team pool, `gpu://<team-slug>`.
 
     The call is synchronous. The function's arguments and return value go through
     the safe codec; its standard output and error stream to the caller while it runs.
+
+    `python` selects the sandbox runtime: "3.12", "3.13" or "3.14". When omitted,
+    the local interpreter's version is used; anything else raises `RUN_013`.
     """
     slug = parse_locator(locator)
     gpus = _checked_integer("gpus", gpus, MAX_GPUS)
     timeout = _checked_integer("timeout", timeout, MAX_TIMEOUT_SECONDS)
+    target_python = validate_python(python) if python is not None else None
 
     def decorate(func: Callable[P, R]) -> Callable[P, R]:
         if not isinstance(func, types.FunctionType) or inspect.iscoroutinefunction(func):
@@ -100,7 +105,8 @@ def run(
         @functools.wraps(func)
         def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
             inspect.signature(func).bind(*args, **kwargs)
-            code = package_function(func)
+            target = target_python if target_python is not None else current_python()
+            code = package_function(func, target)
             value = _LOOP.run(
                 _CLIENT.get().execute(
                     slug,
@@ -109,6 +115,7 @@ def run(
                     dict(kwargs),
                     gpus=gpus,
                     timeout_secs=timeout,
+                    python=target,
                 )
             )
             return cast("R", value)

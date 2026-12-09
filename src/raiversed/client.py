@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 from dataclasses import dataclass
@@ -40,7 +41,9 @@ DEFAULT_TIMEOUT_SECONDS: Final = 10.0
 #: Time a job may wait for a free GPU before the relay sends its first byte.
 QUEUE_MARGIN_SECONDS: Final = 600.0
 MAX_JOB_BYTES: Final = 16 * 1024 * 1024
+MAX_ERROR_BODY_BYTES: Final = 16 * 1024
 _OK: Final = httpx2.codes.OK
+_UNPROCESSABLE: Final = httpx2.codes.UNPROCESSABLE_CONTENT
 _GRANT_UNUSABLE: Final = "TOK_002"
 
 
@@ -50,6 +53,44 @@ class _Session:
     grant_id: str
     auth: AuthClient
     grants: GrantManager
+
+
+async def _read_error_body(response: httpx2.Response) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in response.aiter_bytes():
+        chunks.append(chunk)
+        total += len(chunk)
+        if total >= MAX_ERROR_BODY_BYTES:
+            break
+    return b"".join(chunks)[:MAX_ERROR_BODY_BYTES]
+
+
+async def _python_unavailable(response: httpx2.Response, python: str) -> RaiversedError | None:
+    body = await _read_error_body(response)
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    error = payload.get("error")
+    if not isinstance(error, dict) or error.get("code") != "python_unavailable":
+        return None
+    raw_available = error.get("available")
+    available = (
+        [item for item in raw_available if isinstance(item, str)]
+        if isinstance(raw_available, list)
+        else []
+    )
+    if available:
+        listed = ", ".join(available)
+        message = f"no GPU in this pool runs Python {python}; available versions: {listed}"
+        details: dict[str, str] = {"requested": python, "available": listed}
+    else:
+        message = f"no GPU in this pool runs Python {python}"
+        details = {"requested": python}
+    return ERR.RUN_015(message, details=details)
 
 
 def _write_stdout(text: str) -> None:
@@ -113,13 +154,20 @@ class RaiversedClient:
         *,
         gpus: int,
         timeout_secs: int,
+        python: str,
     ) -> object:
         encoded_args = encode_call(args, kwargs)
         if len(code.encode("utf-8")) + len(encoded_args) > MAX_JOB_BYTES:
             raise ERR.RUN_004()
         session = await self._get_session()
         token = await self._access_token(session)
-        body = {"code": code, "args": encoded_args, "gpus": gpus, "timeoutSecs": timeout_secs}
+        body = {
+            "code": code,
+            "args": encoded_args,
+            "gpus": gpus,
+            "timeoutSecs": timeout_secs,
+            "pythonVersion": python,
+        }
         try:
             async with self._http.stream(
                 "POST",
@@ -135,7 +183,19 @@ class RaiversedClient:
                 follow_redirects=False,
             ) as response:
                 if response.status_code != _OK:
+                    if response.status_code == _UNPROCESSABLE:
+                        python_error = await _python_unavailable(response, python)
+                        if python_error is not None:
+                            raise python_error
                     raise self._refusal(response.status_code, session)
+                confirmed = response.headers.get("x-raiversed-python")
+                if confirmed != python:
+                    reported = confirmed if confirmed is not None else "missing"
+                    raise ERR.RUN_015(
+                        f"the relay did not confirm Python {python} "
+                        f"(reported: {reported}); the relay may be older than this SDK supports",
+                        details={"requested": python, "reported": reported},
+                    )
                 return await self._collect(pool, response)
         except httpx2.HTTPError as err:
             raise ERR.RUN_001(cause=err) from None

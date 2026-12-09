@@ -20,6 +20,7 @@ type RunErrorCode = Literal[
     "RUN_012",
     "RUN_013",
     "RUN_014",
+    "RUN_015",
 ]
 
 DEFAULT_MESSAGES: Final[dict[RunErrorCode, str]] = {
@@ -37,6 +38,7 @@ DEFAULT_MESSAGES: Final[dict[RunErrorCode, str]] = {
     "RUN_012": "Sign-in did not return a reusable grant",
     "RUN_013": "The GPU job parameters are invalid",
     "RUN_014": "Invalid SDK configuration",
+    "RUN_015": "The GPU pool cannot run the requested Python version",
 }
 
 
@@ -128,6 +130,7 @@ class _ErrorRegistry:
     RUN_012: Final = _ErrorFactory("RUN_012")
     RUN_013: Final = _ErrorFactory("RUN_013")
     RUN_014: Final = _ErrorFactory("RUN_014")
+    RUN_015: Final = _ErrorFactory("RUN_015")
 
 
 ERR: Final = _ErrorRegistry()

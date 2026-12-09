@@ -6,6 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 uses [Semantic Versioning](https://semver.org/) (while below 1.0, minor versions may carry
 breaking changes, always documented here).
 
+## [Unreleased]
+
+### Added
+
+- `run(..., python="3.12" | "3.13" | "3.14")` selects the sandbox Python version. When
+  omitted, the version of the local interpreter is used at call time; any other value
+  raises `RUN_013`. There is no silent fallback.
+- New error `RUN_015`: the relay did not confirm the requested Python version
+  (`x-raiversed-python` header missing or mismatched, i.e. an old relay), or no node in the
+  pool offers it (`422 python_unavailable`, details carry the available versions).
+- The job request now carries `pythonVersion`; the relay must confirm it in the
+  `x-raiversed-python` response header. A relay predating this contract fails closed with
+  `RUN_015`. Minimum required relay version is the release that adds `pythonVersion` support.
+- The packaged source is re-validated with the target grammar
+  (`ast.parse(..., feature_version=...)`) before it is sent; a syntax the target cannot
+  parse raises `RUN_013`.
+
+### Changed
+
+- The code emitted for the GPU is checked against the selected Python version; the
+  documented sandbox runtimes are 3.12, 3.13 and 3.14 (default image: 3.14).
+
 ## [0.1.0] - 2026-12-08
 
 ### Added

@@ -45,6 +45,10 @@ class FakeWorld:
     relay_transport_error: Exception | None = None
     relay_bodies: list[bytes] = field(default_factory=list)
     relay_chunks: list[bytes] | None = None
+    relay_error_body: dict[str, Any] | None = None
+    # "auto" echoes the requested pythonVersion; None omits the header.
+    relay_python_header: str | None = "auto"
+    relay_raw_body: bytes | None = None
     device_requests: int = 0
     token_requests: list[dict[str, str]] = field(default_factory=list)
     relay_requests: list[httpx2.Request] = field(default_factory=list)
@@ -133,10 +137,33 @@ class FakeWorld:
         if self.relay_transport_error is not None:
             raise self.relay_transport_error
         if self.relay_status != 200:
-            return httpx2.Response(self.relay_status, json={"error": {"code": "x"}})
+            if self.relay_raw_body is not None:
+                return httpx2.Response(
+                    self.relay_status,
+                    content=self.relay_raw_body,
+                    headers={"content-type": "application/json"},
+                )
+            body = (
+                self.relay_error_body
+                if self.relay_error_body is not None
+                else {"error": {"code": "x"}}
+            )
+            return httpx2.Response(self.relay_status, json=body)
+        headers = self._python_headers(request)
         if self.relay_chunks is not None:
-            return httpx2.Response(200, stream=_Chunks(self.relay_chunks))
-        return httpx2.Response(200, content=self.relay_bodies.pop(0))
+            return httpx2.Response(200, stream=_Chunks(self.relay_chunks), headers=headers)
+        return httpx2.Response(200, content=self.relay_bodies.pop(0), headers=headers)
+
+    def _python_headers(self, request: httpx2.Request) -> dict[str, str]:
+        if self.relay_python_header is None:
+            return {}
+        if self.relay_python_header != "auto":
+            return {"x-raiversed-python": self.relay_python_header}
+        try:
+            requested = json.loads(request.content).get("pythonVersion")
+        except ValueError:
+            requested = None
+        return {"x-raiversed-python": requested} if isinstance(requested, str) else {}
 
 
 class _Chunks(httpx2.AsyncByteStream):

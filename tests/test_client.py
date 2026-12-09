@@ -35,7 +35,9 @@ if TYPE_CHECKING:
 CODE = "def add(a, b):\n    return a + b\n"
 
 
-async def call(client: RaiversedClient, *args: object, **kwargs: object) -> object:
+async def call(
+    client: RaiversedClient, *args: object, python: str = "3.12", **kwargs: object
+) -> object:
     return await client.execute(
         POOL,
         CODE,
@@ -43,6 +45,7 @@ async def call(client: RaiversedClient, *args: object, **kwargs: object) -> obje
         dict(kwargs),
         gpus=1,
         timeout_secs=60,
+        python=python,
     )
 
 
@@ -349,7 +352,7 @@ async def test_the_job_size_limit_counts_utf8_bytes(
     monkeypatch.setattr("raiversed.client.MAX_JOB_BYTES", 8)
 
     with pytest.raises(RaiversedError) as caught:
-        await make_client().execute(POOL, "ééééé", (), {}, gpus=1, timeout_secs=60)
+        await make_client().execute(POOL, "ééééé", (), {}, gpus=1, timeout_secs=60, python="3.12")
 
     assert caught.value.code == "RUN_004"
     assert world.relay_requests == []
@@ -439,3 +442,102 @@ def test_environment_configuration_builds_a_client(monkeypatch: pytest.MonkeyPat
     client = RaiversedClient.from_environment()
 
     assert client._settings.raiversed_url == "http://localhost:3000"
+
+
+async def test_python_version_is_sent_in_the_job_body(
+    world: FakeWorld, make_client: ClientFactory
+) -> None:
+    world.relay_bodies = [ndjson([result_event(1)])]
+
+    assert await call(make_client(), 1, python="3.13") == 1
+    body = json.loads(world.relay_requests[-1].content)
+    assert body["pythonVersion"] == "3.13"
+
+
+async def test_missing_python_header_fails_closed(
+    world: FakeWorld, make_client: ClientFactory
+) -> None:
+    world.relay_bodies = [ndjson([result_event(1)])]
+    world.relay_python_header = None
+
+    with pytest.raises(RaiversedError) as caught:
+        await call(make_client(), 1)
+
+    assert caught.value.code == "RUN_015"
+
+
+async def test_mismatched_python_header_fails_closed(
+    world: FakeWorld, make_client: ClientFactory
+) -> None:
+    world.relay_bodies = [ndjson([result_event(1)])]
+    world.relay_python_header = "3.14"
+
+    with pytest.raises(RaiversedError) as caught:
+        await call(make_client(), 1, python="3.12")
+
+    assert caught.value.code == "RUN_015"
+    assert caught.value.details is not None
+    assert caught.value.details["requested"] == "3.12"
+    assert caught.value.details["reported"] == "3.14"
+
+
+async def test_python_unavailable_422_maps_to_run_015_with_available_versions(
+    world: FakeWorld, make_client: ClientFactory
+) -> None:
+    world.relay_status = 422
+    world.relay_error_body = {
+        "error": {"code": "python_unavailable", "message": "nope", "available": ["3.14"]}
+    }
+
+    with pytest.raises(RaiversedError) as caught:
+        await call(make_client(), 1, python="3.12")
+
+    assert caught.value.code == "RUN_015"
+    assert caught.value.details is not None
+    assert caught.value.details["requested"] == "3.12"
+    assert caught.value.details["available"] == "3.14"
+
+
+async def test_python_unavailable_422_without_available_list(
+    world: FakeWorld, make_client: ClientFactory
+) -> None:
+    world.relay_status = 422
+    world.relay_error_body = {"error": {"code": "python_unavailable"}}
+
+    with pytest.raises(RaiversedError) as caught:
+        await call(make_client(), 1, python="3.13")
+
+    assert caught.value.code == "RUN_015"
+
+
+@pytest.mark.parametrize(
+    "error_body",
+    [
+        {"error": {"code": "something_else"}},
+        {"error": "not-an-object"},
+        {"unexpected": True},
+        ["not", "an", "object"],
+    ],
+)
+async def test_422_without_python_unavailable_keeps_run_008(
+    world: FakeWorld, make_client: ClientFactory, error_body: object
+) -> None:
+    world.relay_status = 422
+    world.relay_error_body = error_body  # type: ignore[assignment]
+
+    with pytest.raises(RaiversedError) as caught:
+        await call(make_client(), 1)
+
+    assert caught.value.code == "RUN_008"
+
+
+async def test_422_with_unreadable_body_keeps_run_008(
+    world: FakeWorld, make_client: ClientFactory
+) -> None:
+    world.relay_status = 422
+    world.relay_raw_body = b"\x00\xff not json" * 64
+
+    with pytest.raises(RaiversedError) as caught:
+        await call(make_client(), 1)
+
+    assert caught.value.code == "RUN_008"

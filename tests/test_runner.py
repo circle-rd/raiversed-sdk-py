@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import signal
+import sys
 import threading
 from typing import TYPE_CHECKING, cast
 
@@ -106,6 +108,85 @@ def test_decorated_call_runs_remotely_and_keeps_the_function_name(
     body = world.relay_requests[-1].content
     assert b'"gpus":2' in body
     assert b'"timeoutSecs":120' in body
+
+
+def test_explicit_python_version_is_sent_in_the_job_body(
+    world: FakeWorld, make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.relay_bodies = [ndjson([result_event(5)])]
+    monkeypatch.setattr(runner, "_CLIENT", _Stub(make_client()))
+
+    @run(f"gpu://{POOL}", python="3.13")
+    def add(a: int, b: int) -> int:
+        return a + b
+
+    assert add(2, 3) == 5
+    body = json.loads(world.relay_requests[-1].content)
+    assert body["pythonVersion"] == "3.13"
+
+
+def test_local_python_version_is_sent_when_python_is_omitted(
+    world: FakeWorld, make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.relay_bodies = [ndjson([result_event(5)])]
+    monkeypatch.setattr(runner, "_CLIENT", _Stub(make_client()))
+
+    @run(f"gpu://{POOL}")
+    def add(a: int, b: int) -> int:
+        return a + b
+
+    assert add(2, 3) == 5
+    body = json.loads(world.relay_requests[-1].content)
+    assert body["pythonVersion"] == f"{sys.version_info.major}.{sys.version_info.minor}"
+
+
+@pytest.mark.parametrize("bad", ["3.11", "3.15", "3.10", "3.13.1", "banana", ""])
+def test_unsupported_explicit_python_is_refused(bad: str) -> None:
+    with pytest.raises(RaiversedError) as caught:
+        run("gpu://team-a", python=bad)
+
+    assert caught.value.code == "RUN_013"
+
+
+def test_non_string_python_is_refused() -> None:
+    with pytest.raises(RaiversedError) as caught:
+        run("gpu://team-a", python=cast("str", 3))
+
+    assert caught.value.code == "RUN_013"
+
+
+def test_unsupported_local_python_is_refused_at_call_time(
+    world: FakeWorld, make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner, "_CLIENT", _Stub(make_client()))
+    monkeypatch.setattr(sys, "version_info", (3, 15, 0))
+
+    @run(f"gpu://{POOL}")
+    def add(a: int, b: int) -> int:
+        return a + b
+
+    with pytest.raises(RaiversedError) as caught:
+        add(1, 2)
+
+    assert caught.value.code == "RUN_013"
+    assert "python=" in caught.value.message
+    assert world.relay_requests == []
+
+
+def test_supported_local_python_is_accepted(
+    world: FakeWorld, make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.relay_bodies = [ndjson([result_event(7)])]
+    monkeypatch.setattr(runner, "_CLIENT", _Stub(make_client()))
+    monkeypatch.setattr(sys, "version_info", (3, 13, 7))
+
+    @run(f"gpu://{POOL}")
+    def add(a: int, b: int) -> int:
+        return a + b
+
+    assert add(3, 4) == 7
+    body = json.loads(world.relay_requests[-1].content)
+    assert body["pythonVersion"] == "3.13"
 
 
 def test_wrong_arguments_fail_locally_like_a_normal_call(

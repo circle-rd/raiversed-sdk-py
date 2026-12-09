@@ -52,12 +52,27 @@ again.
 ## Decorator
 
 ```python
-run(locator, *, gpus=1, timeout=3600)
+run(locator, *, gpus=1, timeout=3600, python=None)
 ```
 
 - `locator`: `gpu://<team-slug>`.
 - `gpus`: 1 to 8 GPUs of the same node.
 - `timeout`: wall-clock limit of the job in seconds (1 to 86400). The relay caps it.
+- `python`: the sandbox Python version: `"3.12"`, `"3.13"` or `"3.14"`. Defaults to the
+  minor version of the interpreter running the decorator; any other value raises `RUN_013`.
+  The code is checked against the target grammar before it is sent, and the relay must
+  confirm the selected version in its response or the call fails with `RUN_015`.
+
+## Python versions
+
+Sandbox images exist for Python 3.12, 3.13 and 3.14; the default sandbox image is 3.14.
+The decorator auto-detects the local interpreter's minor version and asks for the same
+runtime on the GPU. If your local interpreter is older or newer than those three, pass
+`python="3.14"` explicitly (or `"3.12"` / `"3.13"`) — there is no silent fallback, the call
+fails with `RUN_013`. Nodes advertise the versions they run; if no node in the pool offers
+the requested one, the relay answers `422 python_unavailable` and the SDK raises `RUN_015`
+with the available versions. A relay older than this protocol fails the call closed with
+`RUN_015` instead of running the wrong runtime.
 
 The decorated function is called synchronously, from scripts, threads and Jupyter alike.
 Interrupting the call (Ctrl+C) closes the connection, which releases the GPU on the relay.
@@ -113,8 +128,9 @@ approval is denied or expires.
 | `RUN_010` | No spendable credit: `InsufficientCreditError.top_up_url` leads to the top-up page |
 | `RUN_011` | The sign-in file is unreadable, not owner-only, or corrupt                 |
 | `RUN_012` | The sign-in did not return a reusable grant                                |
-| `RUN_013` | Invalid decorator parameters                                               |
+| `RUN_013` | Invalid decorator parameters, or a `python` version outside 3.12-3.14       |
 | `RUN_014` | Invalid configuration (`RAIVERSED_URL`)                                    |
+| `RUN_015` | The pool cannot run the requested Python version (or the relay is too old)  |
 
 Sign-in failures (denied, expired approval) raise the `auth-ai` error `OIDC_005`.
 
@@ -128,6 +144,12 @@ Sign-in failures (denied, expired approval) raise the `auth-ai` error `OIDC_005`
   The refresh token is stored in plain text in the owner-only sign-in file.
 - **Bounds.** Every stream line is limited to 1 MiB, every wait and retry is bounded, and the
   connection is closed when the call is interrupted.
+
+## Minimum relay version
+
+This SDK requires a relay that understands `pythonVersion` in the job request and answers
+with the `x-raiversed-python` header. Against an older relay every call fails with
+`RUN_015`. Deploy the relay update before upgrading the SDK.
 
 ## Development
 
