@@ -10,7 +10,7 @@ import pytest
 from auth_ai import AuthAiError, DeviceAuthorization
 
 from raiversed.auth import announce_on_stderr
-from raiversed.client import RaiversedClient
+from raiversed.client import MAX_ERROR_BODY_BYTES, RaiversedClient
 from raiversed.errors import InsufficientCreditError, RaiversedError, RemoteExecutionError
 from raiversed.grant_store import FileGrantStore
 
@@ -573,3 +573,46 @@ async def test_422_with_unreadable_body_keeps_run_008(
         await call(make_client(), 1)
 
     assert caught.value.code == "RUN_008"
+
+
+async def test_streamed_422_without_python_unavailable_keeps_run_008(
+    world: FakeWorld, make_client: ClientFactory
+) -> None:
+    world.relay_status = 422
+    world.relay_error_chunks = [b'{"error":', b'{"code":"something_else"}}']
+
+    with pytest.raises(RaiversedError) as caught:
+        await call(make_client(), 1)
+
+    assert caught.value.code == "RUN_008"
+
+
+async def test_streamed_python_unavailable_422_maps_to_run_015(
+    world: FakeWorld, make_client: ClientFactory
+) -> None:
+    world.relay_status = 422
+    world.relay_error_chunks = [
+        b'{"error":{"code":"python_unavailable",',
+        b'"available":["3.13","3.14"]}}',
+    ]
+
+    with pytest.raises(RaiversedError) as caught:
+        await call(make_client(), 1, python="3.12")
+
+    assert caught.value.code == "RUN_015"
+    assert caught.value.details is not None
+    assert caught.value.details["available"] == "3.13, 3.14"
+
+
+async def test_refusal_body_read_stops_at_the_cap(
+    world: FakeWorld, make_client: ClientFactory
+) -> None:
+    world.relay_status = 500
+    world.relay_error_chunks = [b"x" * 1024] * 64
+
+    with pytest.raises(RaiversedError) as caught:
+        await call(make_client(), 1)
+
+    assert caught.value.code == "RUN_008"
+    assert world.relay_error_stream is not None
+    assert world.relay_error_stream.produced <= MAX_ERROR_BODY_BYTES + 1024

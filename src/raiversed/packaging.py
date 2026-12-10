@@ -37,7 +37,7 @@ def package_function(func: Callable[..., object], python: str) -> str:
     try:
         source = inspect.getsource(func)
     except (OSError, TypeError) as err:
-        raise ERR.RUN_002("the source of the function is not available", cause=err) from None
+        raise ERR.RUN_002("the source of the function is not available", cause=err) from err
 
     definition = _definition(source, func.__name__)
     definition.decorator_list = []
@@ -58,10 +58,10 @@ def _check_grammar(code: str, python: str) -> None:
         ast.parse(code, feature_version=feature_version(python))
     except SyntaxError as err:
         raise ERR.RUN_013(
-            f"the function source cannot be parsed as Python {python}: {err.msg} "
-            f"(line {err.lineno}); adjust the function or choose another python version",
+            f"the function source cannot be parsed as Python {python}: {err.msg}; "
+            "adjust the function or choose another python version",
             cause=err,
-        ) from None
+        ) from err
 
 
 def _definition(source: str, name: str) -> ast.FunctionDef:
@@ -71,7 +71,7 @@ def _definition(source: str, name: str) -> ast.FunctionDef:
     try:
         module = ast.parse(f"if True:\n{source}" if indented else source)
     except SyntaxError as err:
-        raise ERR.RUN_002("the source of the function cannot be parsed", cause=err) from None
+        raise ERR.RUN_002("the source of the function cannot be parsed", cause=err) from err
     statements = module.body
     if indented:
         if len(statements) != 1 or not isinstance(statements[0], ast.If):

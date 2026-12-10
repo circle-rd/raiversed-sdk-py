@@ -12,6 +12,7 @@ import pytest
 
 from raiversed import runner
 from raiversed.errors import RaiversedError
+from raiversed.python_versions import SUPPORTED_PYTHON_VERSIONS
 from raiversed.runner import _BackgroundLoop, parse_context, parse_locator, run
 
 from .fakes import RESOURCE, ndjson, result_event
@@ -73,6 +74,14 @@ def test_invalid_locators_are_refused(locator: str) -> None:
     assert caught.value.code == "RUN_013"
 
 
+@pytest.mark.parametrize("locator", [None, 3, b"gpu://auto", ["gpu://auto"]])
+def test_non_string_locators_are_refused(locator: object) -> None:
+    with pytest.raises(RaiversedError) as caught:
+        parse_locator(cast("str", locator))
+
+    assert caught.value.code == "RUN_013"
+
+
 @pytest.mark.parametrize("context", ["mine", "worldwide", "org:abc", "org:a-b_c-9"])
 def test_valid_contexts_are_accepted(context: str) -> None:
     assert parse_context(context) == context
@@ -128,7 +137,7 @@ def test_decorated_call_runs_remotely_and_keeps_the_function_name(
     world.relay_bodies = [ndjson([result_event(5)])]
     monkeypatch.setattr(runner, "_CLIENT", _Stub(make_client()))
 
-    @run(RESOURCE, gpus=2, timeout=120)
+    @run(RESOURCE, gpus=2, timeout=120, python="3.14")
     def add(a: int, b: int) -> int:
         return a + b
 
@@ -154,6 +163,10 @@ def test_explicit_python_version_is_sent_in_the_job_body(
     assert body["pythonVersion"] == "3.13"
 
 
+@pytest.mark.skipif(
+    f"{sys.version_info.major}.{sys.version_info.minor}" not in SUPPORTED_PYTHON_VERSIONS,
+    reason="the local interpreter is not a sandbox version, so the default is refused",
+)
 def test_local_python_version_is_sent_when_python_is_omitted(
     world: FakeWorld, make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -239,7 +252,7 @@ def test_calls_work_inside_a_running_event_loop(
     world.relay_bodies = [ndjson([result_event("ok")])]
     monkeypatch.setattr(runner, "_CLIENT", _Stub(make_client()))
 
-    @run(RESOURCE)
+    @run(RESOURCE, python="3.14")
     def echo() -> str:
         return "ok"
 

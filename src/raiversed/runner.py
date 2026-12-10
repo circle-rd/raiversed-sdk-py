@@ -22,23 +22,25 @@ T = TypeVar("T")
 
 _LOCATOR: Final = re.compile(r"gpu://(u-[a-z0-9_-]{1,63}/[a-z0-9][a-z0-9-]{0,62}|auto)")
 _CONTEXT: Final = re.compile(r"mine|worldwide|org:[A-Za-z0-9_-]{1,128}")
+_LOCATOR_MESSAGE: Final = "the locator must be gpu://u-<user>/<name> or gpu://auto"
+_CONTEXT_MESSAGE: Final = "context must be 'mine', 'worldwide' or 'org:<id>'"
 MAX_GPUS: Final = 8
 MAX_TIMEOUT_SECONDS: Final = 86_400
 
 
 def parse_locator(locator: str) -> str:
+    if not isinstance(locator, str):
+        raise ERR.RUN_013(_LOCATOR_MESSAGE)
     if _LOCATOR.fullmatch(locator) is None:
-        raise ERR.RUN_013(
-            "the locator must be gpu://u-<user>/<name> or gpu://auto",
-        )
+        raise ERR.RUN_013(_LOCATOR_MESSAGE)
     return locator
 
 
 def parse_context(context: str) -> str:
     if not isinstance(context, str):
-        raise ERR.RUN_013("context must be 'mine', 'worldwide' or 'org:<id>'")
+        raise ERR.RUN_013(_CONTEXT_MESSAGE)
     if _CONTEXT.fullmatch(context) is None:
-        raise ERR.RUN_013("context must be 'mine', 'worldwide' or 'org:<id>'")
+        raise ERR.RUN_013(_CONTEXT_MESSAGE)
     return context
 
 

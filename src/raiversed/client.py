@@ -66,11 +66,10 @@ async def _read_error_body(response: httpx2.Response) -> bytes:
     return b"".join(chunks)[:MAX_ERROR_BODY_BYTES]
 
 
-async def _error_code(response: httpx2.Response) -> str | None:
+def _error_code(body: bytes) -> str | None:
     try:
-        body = await response.aread()
         payload = json.loads(body)
-    except (httpx2.HTTPError, ValueError):
+    except ValueError:
         return None
     if not isinstance(payload, dict):
         return None
@@ -81,8 +80,7 @@ async def _error_code(response: httpx2.Response) -> str | None:
     return code if isinstance(code, str) else None
 
 
-async def _python_unavailable(response: httpx2.Response, python: str) -> RaiversedError | None:
-    body = await _read_error_body(response)
+def _python_unavailable(body: bytes, python: str) -> RaiversedError | None:
     try:
         payload = json.loads(body)
     except ValueError:
@@ -201,11 +199,12 @@ class RaiversedClient:
                 follow_redirects=False,
             ) as response:
                 if response.status_code != _OK:
+                    error_body = await _read_error_body(response)
                     if response.status_code == _UNPROCESSABLE:
-                        python_error = await _python_unavailable(response, python)
+                        python_error = _python_unavailable(error_body, python)
                         if python_error is not None:
                             raise python_error
-                    raise await self._refusal(response.status_code, response)
+                    raise await self._refusal(response.status_code, error_body)
                 confirmed = response.headers.get("x-raiversed-python")
                 if confirmed != python:
                     reported = confirmed if confirmed is not None else "missing"
@@ -216,7 +215,7 @@ class RaiversedClient:
                     )
                 return await self._collect(resource, response)
         except httpx2.HTTPError as err:
-            raise ERR.RUN_001(cause=err) from None
+            raise ERR.RUN_001(cause=err) from err
 
     async def _get_session(self) -> _Session:
         async with self._session_lock:
@@ -259,10 +258,8 @@ class RaiversedClient:
             session.auth, session.grants, session.grant_id, session.relay_url, self._announce
         )
 
-    async def _refusal(
-        self, status: int, response: httpx2.Response | None = None
-    ) -> RaiversedError:
-        code = await _error_code(response) if response is not None else None
+    async def _refusal(self, status: int, body: bytes) -> RaiversedError:
+        code = _error_code(body)
         if status == httpx2.codes.PAYMENT_REQUIRED:
             session = await self._require_session()
             top_up_url = UserAi(session.auth, session.grants, session.grant_id).wallet.topup_url()

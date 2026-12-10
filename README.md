@@ -73,7 +73,7 @@ run(locator, *, gpus=1, timeout=3600, python=None, context="mine")
 
 ## Python versions
 
-Sandbox images exist for Python 3.12, 3.13 and 3.14; the default sandbox image is 3.14.
+Sandbox images exist for Python 3.12, 3.13 and 3.14.
 The decorator auto-detects the local interpreter's minor version and asks for the same
 runtime on the GPU. If your local interpreter is older or newer than those three, pass
 `python="3.14"` explicitly (or `"3.12"` / `"3.13"`) — there is no silent fallback, the call
@@ -158,10 +158,12 @@ Sign-in failures (denied, expired approval) raise the `auth-ai` error `OIDC_005`
 
 ## Minimum relay version
 
-This SDK requires a relay that accepts `resource` (and optional `context`) in the job
-request at `POST /gpu/v1/jobs`, understands `pythonVersion` and answers with the
-`x-raiversed-python` header. Against an older relay every call fails. Deploy the relay
-update before upgrading the SDK.
+This SDK requires a relay newer than `v0.2.6`: one that accepts `resource` (and optional
+`context`) in the job request at `POST /gpu/v1/jobs`, understands `pythonVersion` and
+answers with the `x-raiversed-python` header. Relay `v0.2.6` and earlier expose
+`POST /gpu/v1/pools/{slug}/jobs` and ignore `pythonVersion`; against them every call
+fails (`RUN_006` on the missing job route, `RUN_015` on the unconfirmed version). Deploy
+the relay update before upgrading the SDK.
 
 ## Development
 

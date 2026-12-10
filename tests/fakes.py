@@ -46,6 +46,8 @@ class FakeWorld:
     relay_bodies: list[bytes] = field(default_factory=list)
     relay_chunks: list[bytes] | None = None
     relay_error_body: dict[str, Any] | None = None
+    relay_error_chunks: list[bytes] | None = None
+    relay_error_stream: _Chunks | None = None
     # "auto" echoes the requested pythonVersion; None omits the header.
     relay_python_header: str | None = "auto"
     relay_raw_body: bytes | None = None
@@ -137,6 +139,13 @@ class FakeWorld:
         if self.relay_transport_error is not None:
             raise self.relay_transport_error
         if self.relay_status != 200:
+            if self.relay_error_chunks is not None:
+                self.relay_error_stream = _Chunks(self.relay_error_chunks)
+                return httpx2.Response(
+                    self.relay_status,
+                    stream=self.relay_error_stream,
+                    headers={"content-type": "application/json"},
+                )
             if self.relay_raw_body is not None:
                 return httpx2.Response(
                     self.relay_status,
@@ -169,9 +178,11 @@ class FakeWorld:
 class _Chunks(httpx2.AsyncByteStream):
     def __init__(self, chunks: list[bytes]) -> None:
         self._chunks = chunks
+        self.produced = 0
 
     async def __aiter__(self) -> Any:
         for chunk in self._chunks:
+            self.produced += len(chunk)
             yield chunk
 
 

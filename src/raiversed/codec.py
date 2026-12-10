@@ -37,7 +37,7 @@ def _b64decode(text: str) -> bytes:
     try:
         return base64.b64decode(padded.encode("ascii"), altchars=b"-_", validate=True)
     except ValueError as err:
-        raise ERR.RUN_005(cause=err) from None
+        raise ERR.RUN_005(cause=err) from err
 
 
 def _refuse_constant(name: str) -> object:
@@ -80,7 +80,7 @@ def _encode_array(numpy: ModuleType, array: object) -> dict[str, object]:
     except ValueError as err:
         raise ERR.RUN_003(
             "only arrays of plain numeric or string types can be sent", cause=err
-        ) from None
+        ) from err
     return {
         _TAG_NDARRAY: _b64encode(buffer.getvalue()),
         "dtype": str(numpy.asarray(array).dtype),
@@ -143,7 +143,7 @@ def _load_array(data: bytes) -> object:
     try:
         loaded = numpy.load(io.BytesIO(data), allow_pickle=False)
     except (EOFError, OSError, ValueError, zipfile.BadZipFile) as err:
-        raise ERR.RUN_005(cause=err) from None
+        raise ERR.RUN_005(cause=err) from err
     if not isinstance(loaded, numpy.ndarray):
         raise ERR.RUN_005()
     return loaded
@@ -163,5 +163,5 @@ def decode_result(data: str) -> object:
     try:
         payload: object = json.loads(_b64decode(data), parse_constant=_refuse_constant)
     except ValueError as err:
-        raise ERR.RUN_005(cause=err) from None
+        raise ERR.RUN_005(cause=err) from err
     return _decode(payload, 0)

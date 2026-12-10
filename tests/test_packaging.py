@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import ast
 import math
-import sys
 from collections.abc import Callable
 from math import pi
 from typing import Any
@@ -13,7 +12,7 @@ import pytest
 from raiversed.errors import RaiversedError
 from raiversed.packaging import package_function
 
-PY = f"{sys.version_info.major}.{sys.version_info.minor}"
+PY = "3.14"
 
 LIMIT = 3
 
@@ -222,6 +221,8 @@ def test_source_newer_than_the_target_grammar_is_refused(
         with pytest.raises(RaiversedError) as caught:
             package_function(add, target)
         assert caught.value.code == "RUN_013"
+        assert isinstance(caught.value.__cause__, SyntaxError)
+        assert "(line" not in caught.value.message
 
 
 def test_explicit_supported_python_versions_are_accepted() -> None:

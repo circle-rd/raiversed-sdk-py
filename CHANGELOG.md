@@ -8,6 +8,25 @@ breaking changes, always documented here).
 
 ## [0.2.0] - 2026-12-10
 
+### Added
+
+- `run(..., python="3.12" | "3.13" | "3.14")` selects the sandbox Python version. When
+  omitted, the version of the local interpreter is used at call time; any other value
+  raises `RUN_013`. There is no silent fallback.
+- New error `RUN_015`: the relay did not confirm the requested Python version
+  (`x-raiversed-python` header missing or mismatched, i.e. an old relay), or no node in the
+  resource offers it (`422 python_unavailable`, details carry the available versions).
+- New error codes `RUN_016` (no accessible GPU resource has capacity) and `RUN_017`
+  (no GPU resource is shared with you in this context), mapped from the relay's
+  `gpu_unavailable`/`resource_unavailable` and `no_accessible_gpu` responses.
+- The job request now carries `pythonVersion`; the relay must confirm it in the
+  `x-raiversed-python` response header. A relay predating this contract fails closed with
+  `RUN_015`. Minimum relay: newer than `v0.2.6`, the last release without `pythonVersion`
+  confirmation.
+- The packaged source is re-validated with the target grammar
+  (`ast.parse(..., feature_version=...)`) before it is sent; a syntax the target cannot
+  parse raises `RUN_013`.
+
 ### Changed
 
 - **Breaking.** GPU pools are gone; a node is now a resource
@@ -16,31 +35,11 @@ breaking changes, always documented here).
   narrowed by `context=` (`mine` by default, `worldwide`, or `org:<id>`). The `team-slug`
   locator is rejected client-side with `RUN_013`.
 - The job request moved from `POST /gpu/v1/pools/{slug}/jobs` to `POST /gpu/v1/jobs` with
-  `resource` and `context` in the body. Minimum relay: the release with this routing.
-- New error codes `RUN_016` (no accessible GPU resource has capacity) and `RUN_017`
-  (no GPU resource is shared with you in this context), mapped from the relay's
-  `gpu_unavailable`/`resource_unavailable` and `no_accessible_gpu` responses.
-- "Pool" wording removed; `RUN_006`/`RUN_007`/`RUN_015` messages now say "resource".
-
-### Added
-
-- `run(..., python="3.12" | "3.13" | "3.14")` selects the sandbox Python version. When
-  omitted, the version of the local interpreter is used at call time; any other value
-  raises `RUN_013`. There is no silent fallback.
-- New error `RUN_015`: the relay did not confirm the requested Python version
-  (`x-raiversed-python` header missing or mismatched, i.e. an old relay), or no node in the
-  pool offers it (`422 python_unavailable`, details carry the available versions).
-- The job request now carries `pythonVersion`; the relay must confirm it in the
-  `x-raiversed-python` response header. A relay predating this contract fails closed with
-  `RUN_015`. Minimum required relay version is the release that adds `pythonVersion` support.
-- The packaged source is re-validated with the target grammar
-  (`ast.parse(..., feature_version=...)`) before it is sent; a syntax the target cannot
-  parse raises `RUN_013`.
-
-### Changed
-
+  `resource` and `context` in the body. Minimum relay: newer than `v0.2.6`, the last release
+  with the pool routing.
+- "Pool" wording removed; `RUN_006`/`RUN_007` messages now say "resource".
 - The code emitted for the GPU is checked against the selected Python version; the
-  documented sandbox runtimes are 3.12, 3.13 and 3.14 (default image: 3.14).
+  documented sandbox runtimes are 3.12, 3.13 and 3.14.
 
 ## [0.1.0] - 2026-12-08
 
