@@ -38,7 +38,7 @@ async def fetch_discovery(
             follow_redirects=False,
         )
     except httpx2.HTTPError as err:
-        raise ERR.RUN_001(cause=err) from None
+        raise ERR.RUN_001(cause=err) from err
     if response.status_code != httpx2.codes.OK:
         raise ERR.RUN_001(details={"status": response.status_code})
     try:

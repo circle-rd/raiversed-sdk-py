@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "raiversed"
-version = "0.1.0"
+version = "0.2.0"
 description = "Run decorated Python functions on the GPUs shared by your team on raiversed."
 readme = "README.md"
 requires-python = ">=3.12"

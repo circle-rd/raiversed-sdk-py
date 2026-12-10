@@ -8,6 +8,7 @@ import types
 from typing import TYPE_CHECKING, Final
 
 from .errors import ERR
+from .python_versions import feature_version, validate_python
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -15,14 +16,17 @@ if TYPE_CHECKING:
 _RETURN_STATEMENT: Final = "return {name}(*args, **kwargs)"
 
 
-def package_function(func: Callable[..., object]) -> str:
+def package_function(func: Callable[..., object], python: str) -> str:
     """Source sent to the GPU: the definition alone, then the call of its arguments.
 
     The decorator is dropped, annotations are removed and default values must be
     literals. Module-level modules the function reads become `import` statements;
     any other global, and any closure variable, is refused because it would not
-    exist on the GPU. Pickle is never involved: the code is text.
+    exist on the GPU. Pickle is never involved: the code is text. The emitted
+    code is parsed again with the grammar of the target `python` so syntax the
+    sandbox cannot run is refused locally.
     """
+    target = validate_python(python)
     if not isinstance(func, types.FunctionType):
         raise ERR.RUN_002("only plain functions can run on a GPU")
     if inspect.iscoroutinefunction(func):
@@ -33,7 +37,7 @@ def package_function(func: Callable[..., object]) -> str:
     try:
         source = inspect.getsource(func)
     except (OSError, TypeError) as err:
-        raise ERR.RUN_002("the source of the function is not available", cause=err) from None
+        raise ERR.RUN_002("the source of the function is not available", cause=err) from err
 
     definition = _definition(source, func.__name__)
     definition.decorator_list = []
@@ -42,9 +46,22 @@ def package_function(func: Callable[..., object]) -> str:
         argument.annotation = None
     _check_literal_defaults(definition.args)
     normalized = ast.unparse(definition)
+    _check_grammar(normalized, target)
 
     imports = _module_imports(func, _global_references(normalized, func.__name__))
-    return "\n".join([*imports, normalized, _RETURN_STATEMENT.format(name=func.__name__)]) + "\n"
+    body = "\n".join([*imports, normalized])
+    return body + "\n" + _RETURN_STATEMENT.format(name=func.__name__) + "\n"
+
+
+def _check_grammar(code: str, python: str) -> None:
+    try:
+        ast.parse(code, feature_version=feature_version(python))
+    except SyntaxError as err:
+        raise ERR.RUN_013(
+            f"the function source cannot be parsed as Python {python}: {err.msg}; "
+            "adjust the function or choose another python version",
+            cause=err,
+        ) from err
 
 
 def _definition(source: str, name: str) -> ast.FunctionDef:
@@ -54,7 +71,7 @@ def _definition(source: str, name: str) -> ast.FunctionDef:
     try:
         module = ast.parse(f"if True:\n{source}" if indented else source)
     except SyntaxError as err:
-        raise ERR.RUN_002("the source of the function cannot be parsed", cause=err) from None
+        raise ERR.RUN_002("the source of the function cannot be parsed", cause=err) from err
     statements = module.body
     if indented:
         if len(statements) != 1 or not isinstance(statements[0], ast.If):

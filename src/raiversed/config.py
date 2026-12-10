@@ -50,7 +50,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     try:
         url = validate_origin(env.get(RAIVERSED_URL_ENV, DEFAULT_RAIVERSED_URL))
     except ValueError as err:
-        raise ERR.RUN_014(f"{RAIVERSED_URL_ENV} {err}", cause=err) from None
+        raise ERR.RUN_014(f"{RAIVERSED_URL_ENV} {err}", cause=err) from err
     return Settings(
         raiversed_url=url, grant_path=_config_home(env) / "raiversed" / _GRANT_FILE_NAME
     )

@@ -1,12 +1,12 @@
 # raiversed
 
-Run a Python function on a GPU that your team shares on [raiversed](https://raiversed.com).
+Run a Python function on a GPU resource shared on [raiversed](https://raiversed.com).
 
 ```python
 from raiversed import run
 
 
-@run("gpu://team-a")
+@run("gpu://u-ada/my-rig")
 def gpu_name() -> str:
     import torch
 
@@ -28,10 +28,17 @@ pip install raiversed            # Python 3.12, 3.13 or 3.14
 pip install "raiversed[numpy]"   # also send and receive numpy arrays
 ```
 
-## Choosing the pool
+## Choosing the resource
 
-`gpu://<team-slug>` names the GPU pool of a team you are a member of. The machine
-of a team member attaches its GPU to that team; you need no other configuration.
+`gpu://u-<user>/<name>` names the GPU resource of a machine its owner shared with
+you or with a team you belong to — the same sharing model as models. With
+`gpu://auto` the relay picks the cheapest accessible online resource for the call;
+pass `context=` to narrow it: `"mine"` (default, your own resources and those shared
+with you directly), `"worldwide"` (everything you can access), or `"org:<id>"`
+(one organization).
+
+A resource's owner sets the price per GPU-hour on raiversed; your wallet is debited
+per second of lease. Free resources work too.
 
 ## Sign-in
 
@@ -52,12 +59,28 @@ again.
 ## Decorator
 
 ```python
-run(locator, *, gpus=1, timeout=3600)
+run(locator, *, gpus=1, timeout=3600, python=None, context="mine")
 ```
 
-- `locator`: `gpu://<team-slug>`.
+- `locator`: `gpu://u-<user>/<name>` for a specific resource, or `gpu://auto`.
+- `context`: routing scope for `gpu://auto`: `mine` (default), `worldwide` or `org:<id>`.
 - `gpus`: 1 to 8 GPUs of the same node.
 - `timeout`: wall-clock limit of the job in seconds (1 to 86400). The relay caps it.
+- `python`: the sandbox Python version: `"3.12"`, `"3.13"` or `"3.14"`. Defaults to the
+  minor version of the interpreter running the decorator; any other value raises `RUN_013`.
+  The code is checked against the target grammar before it is sent, and the relay must
+  confirm the selected version in its response or the call fails with `RUN_015`.
+
+## Python versions
+
+Sandbox images exist for Python 3.12, 3.13 and 3.14.
+The decorator auto-detects the local interpreter's minor version and asks for the same
+runtime on the GPU. If your local interpreter is older or newer than those three, pass
+`python="3.14"` explicitly (or `"3.12"` / `"3.13"`) — there is no silent fallback, the call
+fails with `RUN_013`. Nodes advertise the versions they run; if no node reachable for the
+call offers the requested one, the relay answers `422 python_unavailable` and the SDK raises
+`RUN_015` with the available versions. A relay older than this protocol fails the call closed with
+`RUN_015` instead of running the wrong runtime.
 
 The decorated function is called synchronously, from scripts, threads and Jupyter alike.
 Interrupting the call (Ctrl+C) closes the connection, which releases the GPU on the relay.
@@ -106,28 +129,41 @@ approval is denied or expires.
 | `RUN_003` | A value cannot be sent or returned by the codec                            |
 | `RUN_004` | The job is larger than the service accepts                                 |
 | `RUN_005` | The service sent an invalid or incomplete response                         |
-| `RUN_006` | The pool refused the job (not a member, unknown pool, or expired sign-in)  |
-| `RUN_007` | No GPU is free in the pool right now                                       |
+| `RUN_006` | The resource refused the job (not shared with you, or expired sign-in)    |
+| `RUN_007` | No GPU is free for the resource right now                                 |
 | `RUN_008` | The GPU service failed                                                     |
 | `RUN_009` | The function raised: `RemoteExecutionError` (`ename`, `evalue`, `traceback`) |
 | `RUN_010` | No spendable credit: `InsufficientCreditError.top_up_url` leads to the top-up page |
 | `RUN_011` | The sign-in file is unreadable, not owner-only, or corrupt                 |
 | `RUN_012` | The sign-in did not return a reusable grant                                |
-| `RUN_013` | Invalid decorator parameters                                               |
+| `RUN_013` | Invalid decorator parameters, or a `python` version outside 3.12-3.14       |
 | `RUN_014` | Invalid configuration (`RAIVERSED_URL`)                                    |
+| `RUN_015` | The resource cannot run the requested Python version (or the relay is too old) |
+| `RUN_016` | No accessible GPU resource has capacity right now (`gpu://auto`)             |
+| `RUN_017` | No GPU resource is shared with you in the selected context (`gpu://auto`)   |
 
 Sign-in failures (denied, expired approval) raise the `auth-ai` error `OIDC_005`.
 
 ## Security
 
-- **Team trust.** Any member's machine can run your code, and any member can run code on
-  the team's GPUs. Do not pass secrets, tokens or private data to a remote function.
+- **Resource trust.** Anyone whose machine serves the resource you call runs your code;
+  the resource owner accepted running their GPU for you. Do not pass secrets, tokens or
+  private data to a remote function unless you trust its owner.
 - **Node output.** Remote text is stripped of terminal control sequences before it is
   printed; results are data only, decoded without pickle.
 - **Credentials.** The device code and access tokens never appear in `repr`, logs or errors.
   The refresh token is stored in plain text in the owner-only sign-in file.
 - **Bounds.** Every stream line is limited to 1 MiB, every wait and retry is bounded, and the
   connection is closed when the call is interrupted.
+
+## Minimum relay version
+
+This SDK requires a relay newer than `v0.2.6`: one that accepts `resource` (and optional
+`context`) in the job request at `POST /gpu/v1/jobs`, understands `pythonVersion` and
+answers with the `x-raiversed-python` header. Relay `v0.2.6` and earlier expose
+`POST /gpu/v1/pools/{slug}/jobs` and ignore `pythonVersion`; against them every call
+fails (`RUN_006` on the missing job route, `RUN_015` on the unconfirmed version). Deploy
+the relay update before upgrading the SDK.
 
 ## Development
 

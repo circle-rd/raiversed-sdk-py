@@ -68,12 +68,12 @@ class FileGrantStore:
             self._path.parent.mkdir(parents=True, exist_ok=True, mode=_DIRECTORY_MODE)
             descriptor = os.open(self._lock_path, os.O_CREAT | os.O_RDWR | os.O_CLOEXEC, _FILE_MODE)
         except OSError as err:
-            raise ERR.RUN_011(cause=err) from None
+            raise ERR.RUN_011(cause=err) from err
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX)
             yield
         except OSError as err:
-            raise ERR.RUN_011(cause=err) from None
+            raise ERR.RUN_011(cause=err) from err
         finally:
             os.close(descriptor)
 
@@ -85,7 +85,7 @@ class FileGrantStore:
         except FileNotFoundError:
             return {}
         except OSError as err:
-            raise ERR.RUN_011(cause=err) from None
+            raise ERR.RUN_011(cause=err) from err
         try:
             with os.fdopen(descriptor, "rb") as handle:
                 descriptor = -1
@@ -99,7 +99,7 @@ class FileGrantStore:
                     )
                 data = handle.read()
         except OSError as err:
-            raise ERR.RUN_011(cause=err) from None
+            raise ERR.RUN_011(cause=err) from err
         finally:
             if descriptor >= 0:
                 os.close(descriptor)
@@ -116,7 +116,7 @@ class FileGrantStore:
             body = _StoreFile(version=1, grants=grants).model_dump_json().encode("utf-8")
             descriptor, temporary = tempfile.mkstemp(dir=directory, prefix=".grants-")
         except OSError as err:
-            raise ERR.RUN_011(cause=err) from None
+            raise ERR.RUN_011(cause=err) from err
         try:
             with os.fdopen(descriptor, "wb") as handle:
                 os.fchmod(handle.fileno(), _FILE_MODE)
@@ -126,4 +126,4 @@ class FileGrantStore:
             os.replace(temporary, self._path)
         except OSError as err:
             Path(temporary).unlink(missing_ok=True)
-            raise ERR.RUN_011(cause=err) from None
+            raise ERR.RUN_011(cause=err) from err

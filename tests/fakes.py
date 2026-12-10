@@ -14,7 +14,7 @@ RAIVERSED = "https://raiversed.example"
 RELAY = "https://relay.example"
 CLIENT_ID = "raiversed-sdk"
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
-POOL = "team-a"
+RESOURCE = "gpu://u-ada/rig-1"
 DEVICE_CODE = "device-secret-7f3a"
 USER_CODE = "ABCD-EFGH"
 
@@ -45,6 +45,13 @@ class FakeWorld:
     relay_transport_error: Exception | None = None
     relay_bodies: list[bytes] = field(default_factory=list)
     relay_chunks: list[bytes] | None = None
+    relay_error_body: dict[str, Any] | None = None
+    relay_error_chunks: list[bytes] | None = None
+    relay_error_read_error: Exception | None = None
+    relay_error_stream: _Chunks | None = None
+    # "auto" echoes the requested pythonVersion; None omits the header.
+    relay_python_header: str | None = "auto"
+    relay_raw_body: bytes | None = None
     device_requests: int = 0
     token_requests: list[dict[str, str]] = field(default_factory=list)
     relay_requests: list[httpx2.Request] = field(default_factory=list)
@@ -65,7 +72,7 @@ class FakeWorld:
         if origin == ISSUER and path == "/revoke":
             self.revoked.append(parse_qs(request.content.decode())["token"][0])
             return httpx2.Response(200, json={})
-        if origin == RELAY and path == f"/gpu/v1/pools/{POOL}/jobs":
+        if origin == RELAY and path == "/gpu/v1/jobs":
             return self._relay(request)
         return httpx2.Response(404, json={"error": "unknown"})
 
@@ -133,19 +140,56 @@ class FakeWorld:
         if self.relay_transport_error is not None:
             raise self.relay_transport_error
         if self.relay_status != 200:
-            return httpx2.Response(self.relay_status, json={"error": {"code": "x"}})
+            if self.relay_error_chunks is not None:
+                self.relay_error_stream = _Chunks(
+                    self.relay_error_chunks, self.relay_error_read_error
+                )
+                return httpx2.Response(
+                    self.relay_status,
+                    stream=self.relay_error_stream,
+                    headers={"content-type": "application/json"},
+                )
+            if self.relay_raw_body is not None:
+                return httpx2.Response(
+                    self.relay_status,
+                    content=self.relay_raw_body,
+                    headers={"content-type": "application/json"},
+                )
+            body = (
+                self.relay_error_body
+                if self.relay_error_body is not None
+                else {"error": {"code": "x"}}
+            )
+            return httpx2.Response(self.relay_status, json=body)
+        headers = self._python_headers(request)
         if self.relay_chunks is not None:
-            return httpx2.Response(200, stream=_Chunks(self.relay_chunks))
-        return httpx2.Response(200, content=self.relay_bodies.pop(0))
+            return httpx2.Response(200, stream=_Chunks(self.relay_chunks), headers=headers)
+        return httpx2.Response(200, content=self.relay_bodies.pop(0), headers=headers)
+
+    def _python_headers(self, request: httpx2.Request) -> dict[str, str]:
+        if self.relay_python_header is None:
+            return {}
+        if self.relay_python_header != "auto":
+            return {"x-raiversed-python": self.relay_python_header}
+        try:
+            requested = json.loads(request.content).get("pythonVersion")
+        except ValueError:
+            requested = None
+        return {"x-raiversed-python": requested} if isinstance(requested, str) else {}
 
 
 class _Chunks(httpx2.AsyncByteStream):
-    def __init__(self, chunks: list[bytes]) -> None:
+    def __init__(self, chunks: list[bytes], error: Exception | None = None) -> None:
         self._chunks = chunks
+        self._error = error
+        self.produced = 0
 
     async def __aiter__(self) -> Any:
         for chunk in self._chunks:
+            self.produced += len(chunk)
             yield chunk
+        if self._error is not None:
+            raise self._error
 
 
 def _metadata() -> dict[str, Any]:
