@@ -58,11 +58,15 @@ class _Session:
 async def _read_error_body(response: httpx2.Response) -> bytes:
     chunks: list[bytes] = []
     total = 0
-    async for chunk in response.aiter_bytes():
-        chunks.append(chunk)
-        total += len(chunk)
-        if total >= MAX_ERROR_BODY_BYTES:
-            break
+    try:
+        async for chunk in response.aiter_bytes():
+            chunks.append(chunk)
+            total += len(chunk)
+            if total >= MAX_ERROR_BODY_BYTES:
+                break
+    except httpx2.HTTPError:
+        # The status already classifies the refusal; an unreadable body must not hide it.
+        return b""
     return b"".join(chunks)[:MAX_ERROR_BODY_BYTES]
 
 

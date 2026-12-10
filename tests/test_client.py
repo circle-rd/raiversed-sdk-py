@@ -615,4 +615,44 @@ async def test_refusal_body_read_stops_at_the_cap(
 
     assert caught.value.code == "RUN_008"
     assert world.relay_error_stream is not None
-    assert world.relay_error_stream.produced <= MAX_ERROR_BODY_BYTES + 1024
+    assert world.relay_error_stream.produced == MAX_ERROR_BODY_BYTES
+
+
+async def test_unreadable_payment_required_body_still_raises_insufficient_credit(
+    world: FakeWorld, make_client: ClientFactory
+) -> None:
+    world.relay_status = 402
+    world.relay_error_chunks = [b'{"error":{"code":"x"}}']
+    world.relay_error_read_error = httpx2.ReadError("connection reset")
+
+    with pytest.raises(InsufficientCreditError) as caught:
+        await call(make_client(), 1)
+
+    assert caught.value.code == "RUN_010"
+    assert caught.value.top_up_url == f"{ISSUER}/profile"
+
+
+async def test_unreadable_unauthorized_body_still_refuses_the_resource(
+    world: FakeWorld, make_client: ClientFactory
+) -> None:
+    world.relay_status = 401
+    world.relay_error_chunks = [b'{"error":{"code":"x"}}']
+    world.relay_error_read_error = httpx2.ReadError("connection reset")
+
+    with pytest.raises(RaiversedError) as caught:
+        await call(make_client(), 1)
+
+    assert caught.value.code == "RUN_006"
+
+
+async def test_unreadable_422_body_keeps_run_008(
+    world: FakeWorld, make_client: ClientFactory
+) -> None:
+    world.relay_status = 422
+    world.relay_error_chunks = [b'{"error":{"code":"python_unavailable"}}']
+    world.relay_error_read_error = httpx2.ReadError("connection reset")
+
+    with pytest.raises(RaiversedError) as caught:
+        await call(make_client(), 1)
+
+    assert caught.value.code == "RUN_008"
