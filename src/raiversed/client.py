@@ -66,6 +66,21 @@ async def _read_error_body(response: httpx2.Response) -> bytes:
     return b"".join(chunks)[:MAX_ERROR_BODY_BYTES]
 
 
+async def _error_code(response: httpx2.Response) -> str | None:
+    try:
+        body = await response.aread()
+        payload = json.loads(body)
+    except (httpx2.HTTPError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    error = payload.get("error")
+    if not isinstance(error, dict):
+        return None
+    code = error.get("code")
+    return code if isinstance(code, str) else None
+
+
 async def _python_unavailable(response: httpx2.Response, python: str) -> RaiversedError | None:
     body = await _read_error_body(response)
     try:
@@ -85,10 +100,10 @@ async def _python_unavailable(response: httpx2.Response, python: str) -> Raivers
     )
     if available:
         listed = ", ".join(available)
-        message = f"no GPU in this pool runs Python {python}; available versions: {listed}"
+        message = f"no GPU in this resource runs Python {python}; available versions: {listed}"
         details: dict[str, str] = {"requested": python, "available": listed}
     else:
-        message = f"no GPU in this pool runs Python {python}"
+        message = f"no GPU in this resource runs Python {python}"
         details = {"requested": python}
     return ERR.RUN_015(message, details=details)
 
@@ -109,7 +124,7 @@ def _printable(text: str) -> str:
 
 
 class RaiversedClient:
-    """Runs one function on a team GPU pool, signing in on first use.
+    """Runs one function on a GPU resource, signing in on first use.
 
     The relay is the data path: the access token minted for the relay goes straight
     to it, and raiversed only publishes the discovery document. Nothing here debits
@@ -147,7 +162,7 @@ class RaiversedClient:
 
     async def execute(
         self,
-        pool: str,
+        resource: str,
         code: str,
         args: tuple[object, ...],
         kwargs: dict[str, object],
@@ -155,6 +170,7 @@ class RaiversedClient:
         gpus: int,
         timeout_secs: int,
         python: str,
+        context: str = "mine",
     ) -> object:
         encoded_args = encode_call(args, kwargs)
         if len(code.encode("utf-8")) + len(encoded_args) > MAX_JOB_BYTES:
@@ -162,6 +178,8 @@ class RaiversedClient:
         session = await self._get_session()
         token = await self._access_token(session)
         body = {
+            "resource": resource,
+            "context": context,
             "code": code,
             "args": encoded_args,
             "gpus": gpus,
@@ -171,7 +189,7 @@ class RaiversedClient:
         try:
             async with self._http.stream(
                 "POST",
-                f"{session.relay_url}/gpu/v1/pools/{pool}/jobs",
+                f"{session.relay_url}/gpu/v1/jobs",
                 json=body,
                 headers={
                     "authorization": f"Bearer {token}",
@@ -187,7 +205,7 @@ class RaiversedClient:
                         python_error = await _python_unavailable(response, python)
                         if python_error is not None:
                             raise python_error
-                    raise self._refusal(response.status_code, session)
+                    raise await self._refusal(response.status_code, response)
                 confirmed = response.headers.get("x-raiversed-python")
                 if confirmed != python:
                     reported = confirmed if confirmed is not None else "missing"
@@ -196,7 +214,7 @@ class RaiversedClient:
                         f"(reported: {reported}); the relay may be older than this SDK supports",
                         details={"requested": python, "reported": reported},
                     )
-                return await self._collect(pool, response)
+                return await self._collect(resource, response)
         except httpx2.HTTPError as err:
             raise ERR.RUN_001(cause=err) from None
 
@@ -241,11 +259,27 @@ class RaiversedClient:
             session.auth, session.grants, session.grant_id, session.relay_url, self._announce
         )
 
-    def _refusal(self, status: int, session: _Session) -> RaiversedError:
+    async def _refusal(
+        self, status: int, response: httpx2.Response | None = None
+    ) -> RaiversedError:
+        code = await _error_code(response) if response is not None else None
         if status == httpx2.codes.PAYMENT_REQUIRED:
+            session = await self._require_session()
             top_up_url = UserAi(session.auth, session.grants, session.grant_id).wallet.topup_url()
             return InsufficientCreditError(top_up_url)
+        if code == "no_accessible_gpu":
+            return ERR.RUN_017(details={"status": status})
+        if code in ("gpu_unavailable", "resource_unavailable"):
+            return ERR.RUN_016(details={"status": status})
+        if code in ("invalid_resource", "invalid_context"):
+            return ERR.RUN_013(details={"status": status, "code": code})
+        if code == "resource_busy":
+            return ERR.RUN_007(details={"status": status})
+        return await self._refusal_by_status(status)
+
+    async def _refusal_by_status(self, status: int) -> RaiversedError:
         if status == httpx2.codes.UNAUTHORIZED:
+            session = await self._require_session()
             session.grants.invalidate(session.grant_id, session.relay_url)
             return ERR.RUN_006(details={"status": status})
         if status in (httpx2.codes.FORBIDDEN, httpx2.codes.NOT_FOUND):
@@ -256,7 +290,13 @@ class RaiversedClient:
             return ERR.RUN_007(details={"status": status})
         return ERR.RUN_008(details={"status": status})
 
-    async def _collect(self, pool: str, response: httpx2.Response) -> object:
+    async def _require_session(self) -> _Session:
+        session = self._session
+        if session is None:
+            session = await self._get_session()
+        return session
+
+    async def _collect(self, resource: str, response: httpx2.Response) -> object:
         results: list[object] = []
         failure: ErrorEvent | None = None
         async for event in read_events(response):
@@ -266,7 +306,7 @@ class RaiversedClient:
                 case StderrEvent(text=text):
                     self._stderr(_printable(text))
                 case QueuedEvent(position=position):
-                    self._stderr(f"Waiting for a GPU in pool {pool} (position {position})\n")
+                    self._stderr(f"Waiting for a GPU ({resource}), position {position}\n")
                 case ResultEvent(data=data):
                     if results:
                         raise ERR.RUN_005("the GPU job sent more than one result")

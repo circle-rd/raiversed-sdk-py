@@ -21,6 +21,8 @@ type RunErrorCode = Literal[
     "RUN_013",
     "RUN_014",
     "RUN_015",
+    "RUN_016",
+    "RUN_017",
 ]
 
 DEFAULT_MESSAGES: Final[dict[RunErrorCode, str]] = {
@@ -29,8 +31,8 @@ DEFAULT_MESSAGES: Final[dict[RunErrorCode, str]] = {
     "RUN_003": "A value cannot be sent or returned by the GPU codec",
     "RUN_004": "The job is larger than the GPU service accepts",
     "RUN_005": "The GPU service sent an invalid response",
-    "RUN_006": "The GPU pool refused the job",
-    "RUN_007": "No GPU is available in this pool right now",
+    "RUN_006": "The GPU resource refused the job",
+    "RUN_007": "No GPU is available right now",
     "RUN_008": "The GPU service failed",
     "RUN_009": "The function raised an exception on the GPU",
     "RUN_010": "The wallet has no spendable credit",
@@ -38,7 +40,9 @@ DEFAULT_MESSAGES: Final[dict[RunErrorCode, str]] = {
     "RUN_012": "Sign-in did not return a reusable grant",
     "RUN_013": "The GPU job parameters are invalid",
     "RUN_014": "Invalid SDK configuration",
-    "RUN_015": "The GPU pool cannot run the requested Python version",
+    "RUN_015": "The GPU resource cannot run the requested Python version",
+    "RUN_016": "No accessible GPU resource has capacity right now",
+    "RUN_017": "No GPU resource is shared with you in this context",
 }
 
 
@@ -131,6 +135,8 @@ class _ErrorRegistry:
     RUN_013: Final = _ErrorFactory("RUN_013")
     RUN_014: Final = _ErrorFactory("RUN_014")
     RUN_015: Final = _ErrorFactory("RUN_015")
+    RUN_016: Final = _ErrorFactory("RUN_016")
+    RUN_017: Final = _ErrorFactory("RUN_017")
 
 
 ERR: Final = _ErrorRegistry()

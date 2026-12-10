@@ -20,19 +20,26 @@ P = ParamSpec("P")
 R = TypeVar("R")
 T = TypeVar("T")
 
-_LOCATOR_PREFIX: Final = "gpu://"
-_SLUG: Final = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+_LOCATOR: Final = re.compile(r"gpu://(u-[a-z0-9_-]{1,63}/[a-z0-9][a-z0-9-]{0,62}|auto)")
+_CONTEXT: Final = re.compile(r"mine|worldwide|org:[A-Za-z0-9_-]{1,128}")
 MAX_GPUS: Final = 8
 MAX_TIMEOUT_SECONDS: Final = 86_400
 
 
 def parse_locator(locator: str) -> str:
-    if not locator.startswith(_LOCATOR_PREFIX):
-        raise ERR.RUN_013("the locator must be gpu://<team-slug>")
-    slug = locator.removeprefix(_LOCATOR_PREFIX)
-    if _SLUG.fullmatch(slug) is None:
-        raise ERR.RUN_013("the team slug is not a valid GPU pool name")
-    return slug
+    if _LOCATOR.fullmatch(locator) is None:
+        raise ERR.RUN_013(
+            "the locator must be gpu://u-<user>/<name> or gpu://auto",
+        )
+    return locator
+
+
+def parse_context(context: str) -> str:
+    if not isinstance(context, str):
+        raise ERR.RUN_013("context must be 'mine', 'worldwide' or 'org:<id>'")
+    if _CONTEXT.fullmatch(context) is None:
+        raise ERR.RUN_013("context must be 'mine', 'worldwide' or 'org:<id>'")
+    return context
 
 
 class _BackgroundLoop:
@@ -83,9 +90,18 @@ def _checked_integer(name: str, value: object, maximum: int) -> int:
 
 
 def run(
-    locator: str, *, gpus: int = 1, timeout: int = 3600, python: str | None = None
+    locator: str,
+    *,
+    gpus: int = 1,
+    timeout: int = 3600,
+    python: str | None = None,
+    context: str = "mine",
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
-    """Runs the decorated function on the GPUs of a team pool, `gpu://<team-slug>`.
+    """Runs the decorated function on a GPU resource.
+
+    `locator` is a `gpu://u-<user>/<name>` URI of a resource shared with you,
+    or `gpu://auto`, which routes to the cheapest accessible online resource
+    in `context` (`mine` by default, `worldwide`, or `org:<id>`).
 
     The call is synchronous. The function's arguments and return value go through
     the safe codec; its standard output and error stream to the caller while it runs.
@@ -93,7 +109,8 @@ def run(
     `python` selects the sandbox runtime: "3.12", "3.13" or "3.14". When omitted,
     the local interpreter's version is used; anything else raises `RUN_013`.
     """
-    slug = parse_locator(locator)
+    resource = parse_locator(locator)
+    context = parse_context(context)
     gpus = _checked_integer("gpus", gpus, MAX_GPUS)
     timeout = _checked_integer("timeout", timeout, MAX_TIMEOUT_SECONDS)
     target_python = validate_python(python) if python is not None else None
@@ -109,13 +126,14 @@ def run(
             code = package_function(func, target)
             value = _LOOP.run(
                 _CLIENT.get().execute(
-                    slug,
+                    resource,
                     code,
                     args,
                     dict(kwargs),
                     gpus=gpus,
                     timeout_secs=timeout,
                     python=target,
+                    context=context,
                 )
             )
             return cast("R", value)

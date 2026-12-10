@@ -14,7 +14,7 @@ RAIVERSED = "https://raiversed.example"
 RELAY = "https://relay.example"
 CLIENT_ID = "raiversed-sdk"
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
-POOL = "team-a"
+RESOURCE = "gpu://u-ada/rig-1"
 DEVICE_CODE = "device-secret-7f3a"
 USER_CODE = "ABCD-EFGH"
 
@@ -69,7 +69,7 @@ class FakeWorld:
         if origin == ISSUER and path == "/revoke":
             self.revoked.append(parse_qs(request.content.decode())["token"][0])
             return httpx2.Response(200, json={})
-        if origin == RELAY and path == f"/gpu/v1/pools/{POOL}/jobs":
+        if origin == RELAY and path == "/gpu/v1/jobs":
             return self._relay(request)
         return httpx2.Response(404, json={"error": "unknown"})
 

@@ -6,7 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 uses [Semantic Versioning](https://semver.org/) (while below 1.0, minor versions may carry
 breaking changes, always documented here).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-10
+
+### Changed
+
+- **Breaking.** GPU pools are gone; a node is now a resource
+  `gpu://u-<user>/<name>` shared like a model. `@run("gpu://u-<user>/<name>")` runs on one
+  resource; `@run("gpu://auto")` lets the relay pick the cheapest accessible online resource,
+  narrowed by `context=` (`mine` by default, `worldwide`, or `org:<id>`). The `team-slug`
+  locator is rejected client-side with `RUN_013`.
+- The job request moved from `POST /gpu/v1/pools/{slug}/jobs` to `POST /gpu/v1/jobs` with
+  `resource` and `context` in the body. Minimum relay: the release with this routing.
+- New error codes `RUN_016` (no accessible GPU resource has capacity) and `RUN_017`
+  (no GPU resource is shared with you in this context), mapped from the relay's
+  `gpu_unavailable`/`resource_unavailable` and `no_accessible_gpu` responses.
+- "Pool" wording removed; `RUN_006`/`RUN_007`/`RUN_015` messages now say "resource".
 
 ### Added
 

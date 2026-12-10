@@ -18,8 +18,8 @@ from .fakes import (
     DEVICE_CODE,
     DEVICE_GRANT,
     ISSUER,
-    POOL,
     RELAY,
+    RESOURCE,
     USER_CODE,
     FakeWorld,
     Recorder,
@@ -39,7 +39,7 @@ async def call(
     client: RaiversedClient, *args: object, python: str = "3.12", **kwargs: object
 ) -> object:
     return await client.execute(
-        POOL,
+        RESOURCE,
         CODE,
         args,
         dict(kwargs),
@@ -68,7 +68,10 @@ async def test_first_run_signs_in_then_returns_the_remote_value(
     assert world.device_requests == 1
     assert recorder.stdout == ["hi\n"]
     request = world.relay_requests[-1]
-    assert request.url == f"{RELAY}/gpu/v1/pools/{POOL}/jobs"
+    assert request.url == f"{RELAY}/gpu/v1/jobs"
+    body = json.loads(request.content)
+    assert body["resource"] == RESOURCE
+    assert body["context"] == "mine"
     assert request.headers["authorization"] == f"Bearer {world.issued_tokens[-1]}"
     body = json.loads(request.content)
     assert body["gpus"] == 1
@@ -204,6 +207,33 @@ async def test_payment_required_raises_insufficient_credit_with_top_up_url(
 
     assert caught.value.code == "RUN_010"
     assert caught.value.top_up_url == f"{ISSUER}/profile"
+
+
+@pytest.mark.parametrize(
+    ("status", "body_code", "code"),
+    [
+        (403, "no_accessible_gpu", "RUN_017"),
+        (503, "gpu_unavailable", "RUN_016"),
+        (503, "resource_unavailable", "RUN_016"),
+        (400, "invalid_resource", "RUN_013"),
+        (400, "invalid_context", "RUN_013"),
+        (429, "resource_busy", "RUN_007"),
+    ],
+)
+async def test_relay_refusal_codes_map_to_registry_codes(
+    world: FakeWorld,
+    make_client: ClientFactory,
+    status: int,
+    body_code: str,
+    code: str,
+) -> None:
+    world.relay_status = status
+    world.relay_error_body = {"error": {"code": body_code}}
+
+    with pytest.raises(RaiversedError) as caught:
+        await call(make_client(), 1)
+
+    assert caught.value.code == code
 
 
 @pytest.mark.parametrize(
@@ -352,7 +382,9 @@ async def test_the_job_size_limit_counts_utf8_bytes(
     monkeypatch.setattr("raiversed.client.MAX_JOB_BYTES", 8)
 
     with pytest.raises(RaiversedError) as caught:
-        await make_client().execute(POOL, "ééééé", (), {}, gpus=1, timeout_secs=60, python="3.12")
+        await make_client().execute(
+            RESOURCE, "ééééé", (), {}, gpus=1, timeout_secs=60, python="3.12"
+        )
 
     assert caught.value.code == "RUN_004"
     assert world.relay_requests == []
